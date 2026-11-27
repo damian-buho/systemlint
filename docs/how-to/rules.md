@@ -539,7 +539,7 @@ default, turns it off under `NO_COLOR`, `SYSTEMLINT_NO_COLOR`, `TERM=dumb` or
 when stdout is not a terminal, and `FORCE_COLOR` turns it on.
 `--format json` prints the document’s `meta`, every check, passes included, and
 the counts; `--format sarif` and `--format textfile` are described in
-[Outputs](outputs.md). `-o PATH` (`--output`) writes the report atomically instead of
+[Outputs](outputs.md). `-o PATH` (`--output`, `SYSTEMLINT_OUTPUT`) writes the report atomically instead of
 printing it, then one stderr line with its number of findings, which `-q` drops. `--fail-on` (`check.fail-on`) takes `error`, the default, `warning`,
 `info`, `advice`, a score from 0.1 to 9.9, or `never`; advice fails a run
 only under `--fail-on advice`.

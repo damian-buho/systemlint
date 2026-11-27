@@ -264,7 +264,7 @@ that clock) is not (`facts from collector clock are 3 h old, past their ttl of
 every `ttl`.
 
 `systemlint facts -o PATH` (`--output`) writes the document atomically with
-mode 0600, as JSON when the name ends in `.json`, else YAML, unless `--format
+mode 0600, a replaced file keeping its own, as JSON when the name ends in `.json`, else YAML, unless `--format
 yaml|json` says; `-o -` prints it as without `-o`. A save then prints one
 stderr line naming the file, the
 collectors run and failed, and the `check` command that reads it; `-q` drops

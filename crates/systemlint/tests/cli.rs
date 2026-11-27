@@ -24,6 +24,7 @@ fn core() -> Command {
         .env("XDG_CONFIG_HOME", &home)
         .env("LC_ALL", "C")
         .env_remove("SYSTEMLINT_CONFIG")
+        .env_remove("SYSTEMLINT_OUTPUT")
         .current_dir(&home);
     command
 }
@@ -276,6 +277,142 @@ fn an_output_into_proc_exits_7_naming_the_file_system() {
     );
     assert_eq!(code, 7, "{stderr}");
     assert!(stderr.starts_with("Can’t write report.txt into /proc: it is on proc, a kernel file system that holds no ordinary files. Pick a directory on a regular file system."), "{stderr}");
+}
+
+/// The permission bits of `path`.
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn a_new_report_is_private_and_a_replaced_one_keeps_its_mode() {
+    let dir = base("output-mode");
+    let facts = facts(&dir);
+    let report = dir.join("report.json");
+    let args = [
+        "--quiet",
+        "check",
+        "--format",
+        "json",
+        "--output",
+        report.to_str().unwrap(),
+        &facts,
+    ];
+    let (code, stderr) = run(&dir, "", &args);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        mode(&report) & 0o077,
+        0,
+        "a new report is the owner’s alone"
+    );
+    std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(&report, "stale").unwrap();
+    let (code, stderr) = run(&dir, "", &args);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(mode(&report), 0o644, "the replaced file keeps its mode");
+    assert!(
+        std::fs::read_to_string(&report).unwrap().starts_with('{'),
+        "the report replaced the stale text"
+    );
+}
+
+#[test]
+fn an_output_of_dash_writes_the_report_to_stdout() {
+    let dir = base("output-dash");
+    let facts = facts(&dir);
+    let out = core()
+        .current_dir(&dir)
+        .args([
+            "--quiet", "check", "--format", "json", "--output", "-", &facts,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with('{'));
+    assert!(!dir.join("-").exists(), "- is stdout, never a file");
+}
+
+#[test]
+fn systemlint_output_names_the_report_and_the_flag_beats_it() {
+    let dir = base("output-env");
+    let facts = facts(&dir);
+    let (by_env, by_flag) = (dir.join("env.json"), dir.join("flag.json"));
+    let check = |extra: &[&str]| {
+        core()
+            .env("SYSTEMLINT_OUTPUT", &by_env)
+            .args(["--quiet", "check", "--format", "json"])
+            .args(extra)
+            .arg(&facts)
+            .output()
+            .unwrap()
+    };
+    let out = check(&[]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty() && by_env.is_file());
+    std::fs::remove_file(&by_env).unwrap();
+    check(&["--output", by_flag.to_str().unwrap()]);
+    assert!(by_flag.is_file() && !by_env.exists());
+}
+
+#[test]
+fn rules_writes_the_catalog_to_an_output_file() {
+    let dir = base("rules-output");
+    let catalog = dir.join("rules.yaml");
+    let (code, stderr) = run(&dir, "", &["rules", "--output", catalog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(std::fs::read_to_string(&catalog).unwrap().starts_with(
+        "org:
+  projectfile:
+"
+    ));
+}
+
+#[test]
+fn rules_markdown_without_a_directory_exits_2_naming_the_format() {
+    let dir = base("rules-mismatch");
+    for args in [
+        &["rules", "--format", "markdown"][..],
+        &["rules", "--format", "markdown", "--output", "-"],
+    ] {
+        let (code, stderr) = run(&dir, "", args);
+        assert_eq!(code, 2, "{args:?}: {stderr}");
+        assert!(stderr.contains("rules --format markdown writes one page per rule into a directory: name it with --output DIR."), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn plugin_list_writes_to_an_output_file() {
+    let dir = base("plugin-output");
+    let list = dir.join("plugins.json");
+    let out = core()
+        .current_dir(&dir)
+        .args([
+            "--quiet",
+            "plugin",
+            "list",
+            "--format",
+            "json",
+            "--output",
+            list.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(std::fs::read_to_string(&list).unwrap().starts_with('['));
 }
 
 /// Names the variable holding the core’s arguments, `\u{1f}`-separated, that [`launch_with_no_random`] runs.

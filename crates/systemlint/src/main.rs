@@ -142,7 +142,7 @@ enum Command {
         /// Also read this OCI image config or docker inspect JSON, for the image’s environment
         #[arg(long, value_name = "PATH")]
         image_config: Option<PathBuf>,
-        /// Write the document to PATH atomically, mode 0600, instead of stdout, - for stdout
+        /// Write the document to PATH atomically instead of stdout, - for stdout; a new file is mode 0600, a replaced one keeps its mode
         #[arg(short, long, value_name = "PATH")]
         output: Option<PathBuf>,
         /// Document format: yaml or json [default: collect.format, else json when --output ends in .json, else yaml]
@@ -173,7 +173,7 @@ enum Command {
         vars: Vars,
         #[command(flatten)]
         look: Look,
-        /// Write the report to PATH atomically, mode 0644, instead of stdout, - for stdout
+        /// Write the report to PATH atomically instead of stdout, - for stdout; a new file is mode 0600, textfile 0644, a replaced one keeps its mode [env: SYSTEMLINT_OUTPUT]
         #[arg(short, long, value_name = "PATH")]
         output: Option<PathBuf>,
     },
@@ -208,19 +208,19 @@ enum Command {
         no_input: bool,
     },
     /// Print the shipped rule catalog, or write one Markdown page per rule
-    #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint rules\n  systemlint rules --format markdown --output book/rules")]
+    #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint rules\n  systemlint rules --output rules.yaml\n  systemlint rules --format markdown --output book/rules")]
     #[command(
-        after_help = "Prints the rulesets built into this binary, the ones its release ships, never an installed or configured one.\nExit codes: 0 printed or written, 2 bad arguments, 5 a built-in ruleset can’t be loaded, 7 a page or stdout can’t be written."
+        after_help = "Prints the rulesets built into this binary, the ones its release ships, never an installed or configured one.\nExit codes: 0 printed or written, 2 bad arguments, 5 a built-in ruleset can’t be loaded, 7 a page, --output or stdout can’t be written."
     )]
     Rules {
-        /// yaml: the catalog at org.projectfile.pages.rules.items; markdown: a page per rule, ruleset and standard under --output
+        /// yaml: the catalog at org.projectfile.pages.rules.items; markdown: a page per rule, ruleset and standard under --output DIR
         #[arg(long, value_enum, default_value = "yaml")]
         format: PagesFormat,
         /// Language of the pages, a BCP 47 tag; rule texts have no translations yet, so every language reads English
         #[arg(long, value_name = "TAG", default_value = "en")]
         lang: String,
-        /// With --format markdown, the directory to write the pages in
-        #[arg(short, long, value_name = "DIR", required_if_eq("format", "markdown"))]
+        /// yaml: write the catalog to PATH atomically, mode 0644, - for stdout; markdown: the directory to write the pages in
+        #[arg(short, long, value_name = "PATH")]
         output: Option<PathBuf>,
     },
     /// Inspect the installed plugins
@@ -243,12 +243,15 @@ enum PluginCommand {
     /// List every trusted plugin and its ops
     #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint plugin list\n  systemlint plugin list --format json")]
     #[command(
-        after_help = "Searches ../lib/systemlint/plugins beside the systemlint binary, then the plugins.directories the config names.\nExit codes: 0 every plugin listed, 2 bad arguments, 4 a plugin refused or failed to describe itself, 5 config, 7 stdout can’t be written.\nDocs: https://kiota.ch/damian-buho/systemlint/src/branch/main/docs/how-to/protocol.md#discovery-and-trust"
+        after_help = "Searches ../lib/systemlint/plugins beside the systemlint binary, then the plugins.directories the config names.\nExit codes: 0 every plugin listed, 2 bad arguments, 4 a plugin refused or failed to describe itself, 5 config, 7 --output or stdout can’t be written.\nDocs: https://kiota.ch/damian-buho/systemlint/src/branch/main/docs/how-to/protocol.md#discovery-and-trust"
     )]
     List {
         /// Output format: human, or json (indented) [default: plugins.format, else human]
         #[arg(long, value_enum)]
         format: Option<ListFormat>,
+        /// Write the list to PATH atomically instead of stdout, - for stdout; a new file is mode 0600, a replaced one keeps its mode
+        #[arg(short, long, value_name = "PATH")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -414,7 +417,7 @@ fn run() -> ExitCode {
                 verbose: cli.verbose,
                 ..look
             },
-            output.as_deref(),
+            report_path(output).as_deref(),
             cli.quiet,
         )),
         Command::Fix {
@@ -450,9 +453,10 @@ fn run() -> ExitCode {
             lang,
             output,
         } => ExitCode::from(rule_pages(format, &lang, output.as_deref())),
-        Command::Plugin(PluginCommand::List { format }) => ExitCode::from(plugin_list(
+        Command::Plugin(PluginCommand::List { format, output }) => ExitCode::from(plugin_list(
             &config,
             format.or(config.plugins.format) == Some(ListFormat::Json),
+            output.as_deref(),
             cli.quiet,
         )),
     }
@@ -769,6 +773,24 @@ fn containers(
     }
     let documents = done.into_inner().unwrap_or_default();
     document["targets"] = Value::Object(documents.into_iter().collect());
+}
+
+/// The variable `check` reads its report path from when `--output` is absent.
+const OUTPUT_ENV: &str = "SYSTEMLINT_OUTPUT";
+
+/// The report path: `--output`, else a non-empty `SYSTEMLINT_OUTPUT`, else none for stdout.
+fn report_path(output: Option<PathBuf>) -> Option<PathBuf> {
+    let from_env = output.is_none();
+    let path = output.or_else(|| {
+        std::env::var_os(OUTPUT_ENV)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    });
+    log::debug!(
+        "report to {path:?}, from {OUTPUT_ENV}: {}",
+        from_env && path.is_some()
+    );
+    path
 }
 
 fn facts(
@@ -1280,31 +1302,39 @@ fn rule_pages(format: PagesFormat, lang: &str, output: Option<&Path>) -> u8 {
         library.definitions.len()
     );
     match (format, output) {
-        (PagesFormat::Markdown, Some(dir)) => match systemlint::pages::write_all(dir, &library) {
-            Ok(count) => {
-                let line = format!("{count} pages written to {}\n", dir.display());
-                document::write(Path::new("-"), &line, 0).map_or_else(
+        (PagesFormat::Markdown, Some(dir)) if dir != Path::new("-") => {
+            match systemlint::pages::write_all(dir, &library) {
+                Ok(count) => {
+                    let line = format!("{count} pages written to {}\n", dir.display());
+                    document::write(Path::new("-"), &line, 0).map_or_else(
+                        |error| {
+                            eprintln!("{error}");
+                            EXIT_OUTPUT
+                        },
+                        |()| 0,
+                    )
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    EXIT_OUTPUT
+                }
+            }
+        }
+        (PagesFormat::Markdown, _) => {
+            eprintln!(
+                "rules --format markdown writes one page per rule into a directory: name it with --output DIR."
+            );
+            2
+        }
+        (PagesFormat::Yaml, output) => match systemlint::pages::catalog(&library) {
+            Ok(text) => document::write(output.unwrap_or(Path::new("-")), &text, 0o644)
+                .map_or_else(
                     |error| {
                         eprintln!("{error}");
                         EXIT_OUTPUT
                     },
                     |()| 0,
-                )
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                EXIT_OUTPUT
-            }
-        },
-        (PagesFormat::Markdown, None) => 2,
-        (PagesFormat::Yaml, _) => match systemlint::pages::catalog(&library) {
-            Ok(text) => document::write(Path::new("-"), &text, 0).map_or_else(
-                |error| {
-                    eprintln!("{error}");
-                    EXIT_OUTPUT
-                },
-                |()| 0,
-            ),
+                ),
             Err(error) => {
                 eprintln!("{error}");
                 EXIT_INTERNAL
@@ -1313,7 +1343,7 @@ fn rule_pages(format: PagesFormat, lang: &str, output: Option<&Path>) -> u8 {
     }
 }
 
-fn plugin_list(config: &Config, json: bool, quiet: bool) -> u8 {
+fn plugin_list(config: &Config, json: bool, output: Option<&Path>, quiet: bool) -> u8 {
     let dirs = discovery::directories(&exe(), discovery::BESIDE, &config.plugins.directories);
     let (plugins, refusals) = trail::scoped(trail::DISCOVERY, || {
         discovery::discover(&dirs, &Trust::invoking_user())
@@ -1356,7 +1386,7 @@ fn plugin_list(config: &Config, json: bool, quiet: bool) -> u8 {
             }
         }
     }
-    if let Err(error) = document::write(Path::new("-"), &text, 0) {
+    if let Err(error) = document::write(output.unwrap_or(Path::new("-")), &text, 0o600) {
         eprintln!("{error}");
         return EXIT_OUTPUT;
     }

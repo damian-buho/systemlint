@@ -7,9 +7,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Outputs: SARIF and Prometheus metrics
 
 `systemlint check` prints a human report by default. Two more formats feed
-other tools, and `--output PATH` writes any format to a file through a
-temporary sibling and a rename, mode 0644 under the umask, so a reader never
-sees half a report. `--output -` prints to stdout.
+other tools, and `--output PATH` (`SYSTEMLINT_OUTPUT`, the flag winning)
+writes any format to a file through a temporary sibling and a rename, so a
+reader never sees half a report. `--output -` prints to stdout. A new file is
+mode 0600 under the umask, since a report names the host’s weak spots, and a
+textfile 0644, which node-exporter reads as its own user; a replaced file keeps
+its mode, so a report made readable once stays readable. Where the report goes
+never changes the exit code: the findings decide it, and 7 means the file could
+not be written, with one line naming the directory and the fix.
+
+`facts`, `plugin list` and `rules --format yaml` take the same `--output PATH`;
+`rules --format markdown` writes one page per rule, so its `--output` names a
+directory.
 
 The human report prints its counts, each with its unit (`30,788 checks`,
 `3 findings in 1 rule`), one row per standard after them, and a `{got}` its rule gives a `unit`,

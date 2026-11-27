@@ -5,7 +5,7 @@
 //! Reads and writes facts documents, YAML or JSON.
 
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use serde_json::Value;
@@ -28,7 +28,7 @@ pub fn save(document: &Value, path: &Path) -> Result<(), String> {
     write(path, &text, 0o600)
 }
 
-/// Writes `text` to stdout for `-`, else to `path` with `mode` through a temporary sibling and a rename, so a reader never sees half of it.
+/// Writes `text` to stdout for `-`, else to `path` through a temporary sibling and a rename, so a reader never sees half of it; a new file gets `mode`, a replaced one keeps its own.
 pub fn write(path: &Path, text: &str, mode: u32) -> Result<(), String> {
     if path == Path::new("-") {
         log::debug!("writing {} bytes to stdout", text.len());
@@ -47,12 +47,25 @@ pub fn write(path: &Path, text: &str, mode: u32) -> Result<(), String> {
         .ok_or_else(|| format!("{} names no file", path.display()))?
         .to_string_lossy();
     let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let kept = std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| m.permissions().mode() & 0o777);
+    let mode = kept.unwrap_or(mode);
+    log::debug!(
+        "writing {} with mode {mode:o}, kept from the replaced file: {}",
+        path.display(),
+        kept.is_some()
+    );
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(mode)
         .open(&temporary)
         .and_then(|mut file| {
+            kept.map_or(Ok(()), |m| {
+                file.set_permissions(std::fs::Permissions::from_mode(m))
+            })?;
             file.write_all(text.as_bytes())
                 .and_then(|()| file.sync_all())
         })
