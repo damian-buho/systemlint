@@ -71,6 +71,20 @@ rules:
     references:
       - {title: Lynis KRNL-6000, url: "https://cisofy.com/lynis/controls/KRNL-6000/"}
     tags: [kernel, sysctl, lynis]
+  kernel/bpf-jit-unhardened:
+    title: Unprivileged BPF programs are compiled without JIT hardening
+    facts:
+      any:
+        - {fact: sysctl.settings.kernel.unprivileged_bpf_disabled, expect: {minimum: 1}}
+        - {fact: sysctl.settings.net.core.bpf_jit_enable, expect: {const: 0}}
+        - {fact: sysctl.settings.net.core.bpf_jit_harden, expect: {minimum: 1}}
+    severity: warning
+    score: 4.0
+    message: "kernel.unprivileged_bpf_disabled is {got} and net.core.bpf_jit_harden is 0, so the JIT copies a user’s BPF constants into kernel memory as written, letting any user place chosen machine code there"
+    rationale: a local user can plant their own instructions in executable kernel memory, which turns a kernel memory bug into code execution
+    remedy: {drop-in: {into: sysctl, name: kernel-bpf-jit-harden, lines: ["net.core.bpf_jit_harden = 2"]}}
+    docs: https://docs.kernel.org/admin-guide/sysctl/net.html#bpf-jit-harden
+    tags: [kernel, sysctl]
   kernel/perf-events:
     title: Unprivileged users may profile the kernel
     fact: sysctl.settings.kernel.perf_event_paranoid

@@ -277,6 +277,7 @@ const SYSCTL: &[(&str, &[&str])] = &[
     ("kernel.sysrq", &["0"]),
     ("kernel.unprivileged_bpf_disabled", &["1", "2"]),
     ("kernel.yama.ptrace_scope", &["1", "2", "3"]),
+    ("net.core.bpf_jit_harden", &["1", "2"]),
     ("net.ipv4.conf.*.accept_redirects", &["0"]),
     ("net.ipv4.conf.*.accept_source_route", &["0"]),
     ("net.ipv4.conf.*.log_martians", &["1"]),

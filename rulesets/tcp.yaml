@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+description: TCP settings that the kernel silently ignores or that exhaust connections early
+topic: Network
+rules:
+  tcp/tw-reuse-without-timestamps:
+    title: TIME_WAIT reuse is on but cannot work
+    facts:
+      any:
+        - {fact: sysctl.settings.net.ipv4.tcp_tw_reuse, expect: {const: 0}}
+        - {fact: sysctl.settings.net.ipv4.tcp_timestamps, expect: {minimum: 1}}
+    severity: advice
+    message: "net.ipv4.tcp_tw_reuse is {got} but net.ipv4.tcp_timestamps is 0, so no TIME_WAIT socket is reused, and a host opening many short connections runs out of local ports"
+    rationale: the setting is silently ignored, so a proxy or scraper exhausts its local ports while its configuration says it should not
+    fix: set “net.ipv4.tcp_timestamps = 1”, or drop “net.ipv4.tcp_tw_reuse” if timestamps must stay off
+    docs: https://docs.kernel.org/networking/ip-sysctl.html
+    tags: [tcp, sysctl, performance]

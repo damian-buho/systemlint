@@ -4833,6 +4833,15 @@ org:
               - sysctl
               - lynis
             title: Address space randomization is weakened
+          - id: kernel/bpf-jit-unhardened
+            ruleset: kernel
+            score: 4.0
+            severity: warning
+            tags:
+              - default
+              - kernel
+              - sysctl
+            title: Unprivileged BPF programs are compiled without JIT hardening
           - id: kernel/dmesg-restrict
             ruleset: kernel
             score: 2.5
@@ -7185,6 +7194,14 @@ org:
               - iso
               - nist
             title: sudo is not installed
+          - id: tcp/tw-reuse-without-timestamps
+            ruleset: tcp
+            severity: advice
+            tags:
+              - tcp
+              - sysctl
+              - performance
+            title: TIME_WAIT reuse is on but cannot work
           - id: timesync/chrony-no-server
             ruleset: timesync
             score: 1.0
