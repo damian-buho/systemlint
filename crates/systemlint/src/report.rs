@@ -152,6 +152,76 @@ pub enum Colour {
     Never,
 }
 
+/// The `--sort` and `--rsort` key the findings follow, also `check.sort` and `check.rsort`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    #[default]
+    Severity,
+    Score,
+    Rule,
+    Subject,
+}
+
+/// How the human and plain reports order the findings: a key, and the whole order reversed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Arrange {
+    pub key: Sort,
+    pub reverse: bool,
+}
+
+/// What a finding sorts on: its worst level and score, its rule and its first subject.
+type Facets<'a> = (Option<Severity>, f64, &'a str, String);
+
+/// A finding, or a group of them, that `Arrange::apply` can order.
+trait Ranked {
+    fn facets(&self) -> Facets<'_>;
+}
+
+impl Ranked for Vec<&Check> {
+    fn facets(&self) -> Facets<'_> {
+        let level = self.iter().filter_map(|c| c.severity).max();
+        let score = self
+            .iter()
+            .map(|c| c.score.unwrap_or_default())
+            .fold(0.0, f64::max);
+        let subject = self
+            .iter()
+            .map(|c| c.subject_label())
+            .min()
+            .unwrap_or_default();
+        (level, score, self[0].rule.as_str(), subject)
+    }
+}
+
+impl Arrange {
+    /// The order of two findings by this key, worst, first rule or first subject before, ties settled by rule.
+    fn compare(self, a: Facets<'_>, b: Facets<'_>) -> std::cmp::Ordering {
+        let (level, score) = (b.0.cmp(&a.0), b.1.total_cmp(&a.1));
+        let (rule, subject) = (a.2.cmp(b.2), a.3.cmp(&b.3));
+        match self.key {
+            Sort::Severity => level.then(score).then(rule),
+            Sort::Score => score.then(level).then(rule),
+            Sort::Rule => rule,
+            Sort::Subject => subject.then(rule),
+        }
+    }
+
+    /// Sorts `items` by this key, then reverses them whole under `--rsort`.
+    fn apply<T: Ranked>(self, items: &mut [T]) {
+        items.sort_by(|a, b| self.compare(a.facets(), b.facets()));
+        if self.reverse {
+            items.reverse();
+        }
+        log::debug!(
+            "{} findings by {:?}, reversed {}",
+            items.len(),
+            self.key,
+            self.reverse
+        );
+    }
+}
+
 /// `text` in an SGR style from the 16-colour palette, or as it is.
 fn paint(on: bool, code: &str, text: &str) -> String {
     if on {
@@ -778,26 +848,12 @@ fn by_rule<'a>(checks: impl Iterator<Item = &'a Check>) -> BTreeMap<&'a str, Vec
     groups
 }
 
-/// The failing groups, worst first: highest level, then highest score, then rule.
-fn ranked(checks: &[Check]) -> Vec<Vec<&Check>> {
+/// The failing groups in `arrange` order, by default worst first: highest level, then highest score, then rule.
+fn ranked(checks: &[Check], arrange: Arrange) -> Vec<Vec<&Check>> {
     let mut groups: Vec<Vec<&Check>> = by_rule(checks.iter().filter(|c| c.is_failing()))
         .into_values()
         .collect();
-    let worst = |g: &Vec<&Check>| {
-        (
-            g.iter().filter_map(|c| c.severity).max(),
-            g.iter()
-                .map(|c| c.score.unwrap_or_default())
-                .fold(0.0, f64::max),
-        )
-    };
-    groups.sort_by(|a, b| {
-        let ((level_a, score_a), (level_b, score_b)) = (worst(a), worst(b));
-        level_b
-            .cmp(&level_a)
-            .then_with(|| score_b.total_cmp(&score_a))
-            .then_with(|| a[0].rule.cmp(&b[0].rule))
-    });
+    arrange.apply(&mut groups);
     groups
 }
 
@@ -1070,7 +1126,13 @@ fn collector_blocks<'a>(
 }
 
 /// One block per rule: not run reasons under `verbose`, unreadable paths, unknowns, manual rules, waivers, failures worst first (with references when `verbose`), each with where it sorts.
-fn blocks(document: &Value, checks: &[Check], verbose: bool, on: bool) -> Vec<Block> {
+fn blocks(
+    document: &Value,
+    checks: &[Check],
+    verbose: bool,
+    on: bool,
+    arrange: Arrange,
+) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut out = String::new();
     collector_blocks(
@@ -1177,20 +1239,17 @@ fn blocks(document: &Value, checks: &[Check], verbose: bool, on: bool) -> Vec<Bl
         });
         subject_block(&mut blocks, &mut out, (6, Reverse(None), 0), lines);
     }
-    for group in ranked(checks) {
+    for group in ranked(checks, arrange) {
         let (items, mid, tail) = failure_block(&mut out, document, &group, verbose, on);
-        let level = group.iter().filter_map(|c| c.severity).max();
-        let score = group
-            .iter()
-            .map(|c| c.score.unwrap_or_default())
-            .fold(0.0, f64::max);
+        let (level, score, rule, subject) = group.facets();
         split(
             &mut blocks,
             &mut out,
-            (7, Reverse(level), -(score * 1000.0) as i64),
+            (FAILURES, Reverse(level), -(score * 1000.0) as i64),
         );
         if let Some(block) = blocks.last_mut() {
             (block.items, block.mid, block.tail) = (items, mid, tail);
+            (block.rule, block.subject) = (rule.to_owned(), subject);
         }
     }
     blocks
@@ -1221,7 +1280,10 @@ fn subject_block(
 /// Where a human block sorts: its section, then a failure’s level and score, worst first.
 type Order = (u8, Reverse<Option<Severity>>, i64);
 
-/// One human block: its first line, the lines below it, a failure’s subjects and closing lines (`mid` before the build steps), and where it sorts.
+/// The section of the failure blocks, the last one, which `--sort` and `--rsort` order.
+const FAILURES: u8 = 7;
+
+/// One human block: its first line, the lines below it, a failure’s subjects and closing lines (`mid` before the build steps), where it sorts, and a failure’s rule and first subject.
 struct Block {
     order: Order,
     head: String,
@@ -1229,6 +1291,8 @@ struct Block {
     items: Vec<Item>,
     mid: String,
     tail: String,
+    rule: String,
+    subject: String,
 }
 
 /// Moves each empty-line-ended block of `out` into `blocks` at `order`.
@@ -1242,6 +1306,8 @@ fn split(blocks: &mut Vec<Block>, out: &mut String, order: Order) {
             items: Vec::new(),
             mid: String::new(),
             tail: String::new(),
+            rule: String::new(),
+            subject: String::new(),
         });
     }
     out.clear();
@@ -1263,11 +1329,12 @@ pub fn lint_human(
     quiet: bool,
     verbose: bool,
     on: bool,
+    arrange: Arrange,
 ) -> String {
     let image = document["meta"]["subject"]["image"]
         .as_str()
         .unwrap_or("the image");
-    let mut out: String = blocks(document, checks, verbose, on)
+    let mut out: String = blocks(document, checks, verbose, on, arrange)
         .into_iter()
         .map(|b| {
             let items: Vec<(&Item, Option<&str>)> =
@@ -1300,10 +1367,25 @@ struct Joined<'a> {
     items: Vec<(Item, Vec<(&'a str, &'a str)>)>,
     ends: Vec<(String, Vec<&'a str>)>,
     tails: Vec<(String, Vec<&'a str>)>,
+    rule: String,
+    subject: String,
 }
 
 /// Each block by where it sorts and its first line, joined across targets.
 type Merged<'a> = BTreeMap<(Order, String), Joined<'a>>;
+
+impl Ranked for ((Order, String), Joined<'_>) {
+    fn facets(&self) -> Facets<'_> {
+        let ((order, _), joined) = self;
+        let score = -order.2 as f64 / 1000.0;
+        (
+            order.1.0,
+            score,
+            joined.rule.as_str(),
+            joined.subject.clone(),
+        )
+    }
+}
 
 /// Adds `key` to the group equal to `value`, or a new group for it.
 fn join<T: PartialEq, K>(groups: &mut Vec<(T, Vec<K>)>, value: T, key: K) {
@@ -1323,6 +1405,7 @@ pub fn lint_human_targets(
     left_out: usize,
     targets: &[Target],
     flags: (bool, bool, bool),
+    arrange: Arrange,
 ) -> String {
     let (quiet, verbose, on) = flags;
     let every: Vec<Target> = std::iter::once((HOST, document, checks))
@@ -1333,8 +1416,11 @@ pub fn lint_human_targets(
         let image = doc["meta"]["subject"]["image"]
             .as_str()
             .unwrap_or("the image");
-        for block in blocks(doc, judged, verbose, on) {
+        for block in blocks(doc, judged, verbose, on, arrange) {
             let joined = merged.entry((block.order, block.head)).or_default();
+            if joined.rule.is_empty() || block.subject < joined.subject {
+                (joined.rule, joined.subject) = (block.rule, block.subject);
+            }
             join(&mut joined.rests, block.rest, *key);
             if block.items.is_empty() {
                 continue;
@@ -1347,6 +1433,9 @@ pub fn lint_human_targets(
             join(&mut joined.tails, block.tail, *key);
         }
     }
+    let mut merged: Vec<_> = merged.into_iter().collect();
+    let failures = merged.partition_point(|((order, _), _)| order.0 < FAILURES);
+    arrange.apply(&mut merged[failures..]);
     let containers: Vec<&str> = targets.iter().map(|(key, _, _)| *key).collect();
     let mut out = String::new();
     for ((_, head), joined) in &merged {
@@ -1591,7 +1680,7 @@ fn plain_row(cells: [&str; 6]) -> String {
 }
 
 /// One finding per tab-separated line, in the human order and undecorated, a rule not run once per reason: outcome or level, score, rule, subject, message, fix.
-pub fn lint_plain(document: &Value, checks: &[Check], quiet: bool) -> String {
+pub fn lint_plain(document: &Value, checks: &[Check], quiet: bool, arrange: Arrange) -> String {
     let mut out = String::new();
     let mut row = |cells: [&str; 6]| {
         let _ = writeln!(out, "{}", plain_row(cells));
@@ -1666,7 +1755,7 @@ pub fn lint_plain(document: &Value, checks: &[Check], quiet: bool) -> String {
             &until,
         ]);
     }
-    for check in ranked(checks).into_iter().flatten() {
+    for check in ranked(checks, arrange).into_iter().flatten() {
         row([
             &name(check.severity),
             &format!("{:.1}", check.score.unwrap_or_default()),

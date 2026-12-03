@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::collector::Collector;
 use crate::judge::{Waiver, valid_day};
-use crate::report::{Colour, FailOn, Format};
+use crate::report::{Colour, FailOn, Format, Sort};
 use crate::rules::Ruleset;
 use crate::runner::MAX_CHILDREN;
 
@@ -108,6 +108,10 @@ pub struct Check {
     pub color: Option<Colour>,
     #[serde(default)]
     pub plain: Option<bool>,
+    #[serde(default)]
+    pub sort: Option<Sort>,
+    #[serde(default)]
+    pub reverse: Option<bool>,
 }
 
 /// The `collect:` section: where collectors live, and the key hashed values share across runs.

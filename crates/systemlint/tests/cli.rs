@@ -658,6 +658,69 @@ fn lint_plain_prints_tab_separated_lines_until_a_flag_says_otherwise() {
     );
 }
 
+/// The exit code and plain rule order of `check` under the `check` keys in `extra` and `args`, t/a an error and t/b info.
+fn sorted_report(dir: &Path, extra: &str, args: &[&str]) -> (Option<i32>, Vec<String>, String) {
+    let path = dir.join("facts.yaml");
+    std::fs::write(
+        &path,
+        format!("meta: {{schema: {}}}\nx: 1\n", systemlint::collect::SCHEMA),
+    )
+    .unwrap();
+    let file = dir.join("config.yaml");
+    std::fs::write(&file, format!("check:\n  plain: true\n{extra}  rulesets:\n    t: {{tags: [default], rules: {{t/a: {{fact: x, expect: {{const: 2}}, severity: error}}, t/b: {{fact: x, expect: {{const: 3}}, severity: info}}}}}}\n")).unwrap();
+    let out = core()
+        .arg("--config")
+        .arg(&file)
+        .arg("check")
+        .args(args)
+        .arg(&path)
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    let rules = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| Some(l.split('\t').nth(2)?.to_owned()))
+        .filter(|r| r.starts_with("t/"))
+        .collect();
+    (
+        out.status.code(),
+        rules,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn sort_and_rsort_take_the_flag_over_the_config_and_refuse_both_or_an_unknown_key() {
+    let dir = base("sort-findings");
+    let order = |extra: &str, args: &[&str]| sorted_report(&dir, extra, args).1;
+    assert_eq!(order("", &[]), ["t/a", "t/b"], "worst first by default");
+    assert_eq!(order("", &["--rsort", "severity"]), ["t/b", "t/a"]);
+    assert_eq!(
+        order("  reverse: true\n", &[]),
+        ["t/b", "t/a"],
+        "check.reverse"
+    );
+    assert_eq!(
+        order("  sort: rule\n  reverse: true\n", &[]),
+        ["t/b", "t/a"]
+    );
+    assert_eq!(
+        order("  reverse: true\n", &["--sort", "severity"]),
+        ["t/a", "t/b"],
+        "--sort beats check.reverse"
+    );
+    let (code, _, stderr) = sorted_report(&dir, "", &["--sort", "rule", "--rsort", "rule"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    let (code, _, stderr) = sorted_report(&dir, "", &["--sort", "age"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        ["severity", "score", "rule", "subject"]
+            .iter()
+            .all(|k| stderr.contains(k)),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn plugins_format_json_lists_plugins_as_json() {
     let dir = base("plugins-format");

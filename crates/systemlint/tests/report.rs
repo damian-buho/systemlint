@@ -9,8 +9,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 use systemlint::judge::{Check, Outcome, Waived, Waiver, compile, level_of, lint};
 use systemlint::report::{
-    Colour, Rating, colour, lint_human, lint_json, lint_plain, lint_sarif, lint_textfile, rate,
-    weight,
+    Arrange, Colour, Rating, Sort, colour, lint_human, lint_human_targets, lint_json, lint_plain,
+    lint_sarif, lint_textfile, rate, weight,
 };
 use systemlint::rules::Library;
 
@@ -290,8 +290,24 @@ fn human_folds_unknowns_from_skipped_collectors_into_one_line_per_reason() {
         .unwrap()
     });
     let checks = lint(&document, &rules, &[], "2026-11-11");
-    let text = lint_human(&document, &checks, 0, false, false, false);
-    let reasons = lint_human(&document, &checks, 0, false, true, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
+    let reasons = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        true,
+        false,
+        Arrange::default(),
+    );
     assert!(reasons.contains("Not run (env-defaults, env-processes): needs root, and this run is unprivileged\n  env/a, env/b\n\n"), "{reasons}");
     assert_eq!(reasons.matches("Not run (").count(), 1, "{reasons}");
     assert!(
@@ -302,7 +318,15 @@ fn human_folds_unknowns_from_skipped_collectors_into_one_line_per_reason() {
         text.contains("Unknown (env-image): can’t read it.\n  env/a, env/b\n\n"),
         "a collector error prints once, its rules under it, its later lines only with -v: {text}"
     );
-    let loud = lint_human(&document, &checks, 0, false, true, false);
+    let loud = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        true,
+        false,
+        Arrange::default(),
+    );
     assert!(loud.contains("can’t read it\nat src/lib.rs:1:1"), "{loud}");
     assert!(
         text.ends_with("Passed            2 checks\nUnknown           2 checks\nNot run           2 rules\n  2 rules need root:\n    env/a, env/b\n"),
@@ -329,10 +353,26 @@ fn a_key_files_leave_unset_is_not_run_where_a_set_one_still_judges() {
         .unwrap()
     });
     let checks = lint(&document, &rules, &[], "2026-11-20");
-    let text = lint_human(&document, &checks, 0, false, false, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(
-        lint_human(&document, &checks, 0, false, true, false)
-            .contains("Not run (sysctl): read the files alone\n  kernel/unset\n"),
+        lint_human(
+            &document,
+            &checks,
+            0,
+            false,
+            true,
+            false,
+            Arrange::default()
+        )
+        .contains("Not run (sysctl): read the files alone\n  kernel/unset\n"),
         "{text}"
     );
     assert!(
@@ -355,18 +395,34 @@ fn an_opt_in_left_off_prints_no_block_and_still_counts() {
         .unwrap()
     });
     let checks = lint(&document, &rules, &[], "2026-11-14");
-    let text = lint_human(&document, &checks, 0, false, false, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(!text.contains("image-config"), "{text}");
     assert!(
-        lint_human(&document, &checks, 0, false, true, false)
-            .contains("Not run (env-processes): can’t read /proc/1/environ without root\n"),
+        lint_human(
+            &document,
+            &checks,
+            0,
+            false,
+            true,
+            false,
+            Arrange::default()
+        )
+        .contains("Not run (env-processes): can’t read /proc/1/environ without root\n"),
         "{text}"
     );
     assert!(
         text.ends_with("Not run           2 rules\n  1 rule needs root:\n    env/processes\n  1 rule needs an opt-in flag:\n    env/image\n"),
         "{text}"
     );
-    let plain = lint_plain(&document, &checks, true);
+    let plain = lint_plain(&document, &checks, true, Arrange::default());
     assert!(
         !plain.contains("image-config") && plain.contains("without root"),
         "{plain}"
@@ -388,7 +444,15 @@ fn human_folds_an_unreadable_path_into_one_line_for_every_rule() {
         .unwrap()
     });
     let checks = lint(&document, &rules, &[], "2026-11-13");
-    let text = lint_human(&document, &checks, 0, false, false, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(
         text.starts_with(
             "Not read (env-defaults): /etc/default/cacerts, permission denied\n  env/a, env/b\n\n"
@@ -441,7 +505,15 @@ fn not_applicable_names_only_a_ruleset_with_no_check_that_applies() {
         check("files/a", Outcome::NotApplicable),
         check("files/b", Outcome::Fail),
     ];
-    let text = lint_human(&json!({"collectors": {}}), &checks, 0, false, false, false);
+    let text = lint_human(
+        &json!({"collectors": {}}),
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(
         text.ends_with("\nNot applicable to this host: kernel.\n"),
         "{text}"
@@ -584,12 +656,20 @@ fn sources() -> (Value, Vec<Check>) {
 #[test]
 fn human_prints_one_block_per_rule_a_pair_once_and_the_worst_first() {
     let (document, checks) = sources();
-    let text = lint_human(&document, &checks, 0, false, false, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     let expected = "Error (7.5): [apt/stale-suite]\nA source fetches an older release’s suite\nTags: default, apt\n- /a.list:1: “noble”.\n- /c.sources:1: “xenial”.\nRationale: the host stops getting new package versions and security fixes from that source, and its old packages can clash with the rest of the system.\nFix: set the suite to the host’s VERSION_CODENAME, or waive it when the vendor publishes no newer suite.\n\n\
         Info (1.5): [apt/overlap]\nA repository is partly listed in two places\nTags: default, apt\n- /a.list:1.\n- /b.sources:1.\nRationale: two entries disagree about the same repository, so one edit changes what is fetched while the other keeps the old behaviour.\nFix:\n  1. List each suite and component in one entry only.\n  2. Then refresh the package lists:\n       sudo apt update\n\n\
         Final report\n\nRating            E\nErrors            2 findings in 1 rule\nWarnings          0 findings in 0 rules\nInfo              2 findings in 1 rule\nPassed            2 checks\n";
     assert_eq!(text, expected);
-    let painted = lint_human(&document, &checks, 0, true, false, true);
+    let painted = lint_human(&document, &checks, 0, true, false, true, Arrange::default());
     assert!(
         painted.contains("\x1b[31mError\x1b[0m (7.5): \x1b[1m[apt/stale-suite]\x1b[0m")
             && painted.contains("\x1b[2mInfo\x1b[0m"),
@@ -608,13 +688,29 @@ fn human_prints_a_unit_rule_got_as_a_quantity_and_json_keeps_the_number() {
     systemlint::numbers::set(systemlint::numbers::locale(|v| {
         (v == "LANG").then(|| "en_US.UTF-8".into())
     }));
-    let text = lint_human(&document, &titled, 0, false, false, false);
+    let text = lint_human(
+        &document,
+        &titled,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(text.contains("- a: size 2 GiB.\n"), "{text}");
     let bare = lint(&document, &[rule("")], &[], "2026-11-11");
-    let text = lint_human(&document, &bare, 0, false, false, false);
+    let text = lint_human(&document, &bare, 0, false, false, false, Arrange::default());
     assert!(text.contains("a has size 2 GiB"), "{text}");
     let passes: Vec<Check> = (0..1000).map(|_| judged(Outcome::Pass, 0.0)).collect();
-    let text = lint_human(&json!({}), &passes, 0, false, false, false);
+    let text = lint_human(
+        &json!({}),
+        &passes,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(text.contains("Passed            1,000 checks\n"), "{text}");
     systemlint::numbers::set(None);
     let raw: Value = serde_json::from_str(&lint_json(&document, &titled)).unwrap();
@@ -632,6 +728,7 @@ fn human_puts_a_fix_under_each_location_when_the_fixes_differ() {
         true,
         false,
         false,
+        Arrange::default(),
     );
     assert_eq!(
         text,
@@ -650,6 +747,7 @@ fn human_prints_the_whole_message_of_a_subjectless_check_that_names_no_value() {
         true,
         false,
         false,
+        Arrange::default(),
     );
     assert_eq!(
         text,
@@ -676,6 +774,7 @@ fn human_puts_each_remedy_command_under_its_location_unstopped_so_it_pastes_and_
         true,
         false,
         false,
+        Arrange::default(),
     );
     assert_eq!(
         text,
@@ -693,7 +792,17 @@ fn human_folds_three_remedy_commands_into_one_fix_line_unless_verbose() {
     .unwrap();
     let document = json!({"files": {"/etc/a": 1, "/etc/b": 1, "/etc/c": 1}});
     let checks = lint(&document, &[rule], &[], "2026-11-11");
-    let text = |verbose| lint_human(&document, &checks, 0, true, verbose, false);
+    let text = |verbose| {
+        lint_human(
+            &document,
+            &checks,
+            0,
+            true,
+            verbose,
+            false,
+            Arrange::default(),
+        )
+    };
     assert!(!text(false).contains("Run: "), "{}", text(false));
     assert!(
         text(false).ends_with("\nTo make every change, run:\n  systemlint fix --tags x/mode\n\n"),
@@ -721,7 +830,17 @@ fn human_folds_rotated_copies_under_their_log_unless_verbose() {
         "/l/c-2": 1,
     }});
     let checks = lint(&document, &[rule], &[], "2026-11-18");
-    let text = |verbose| lint_human(&document, &checks, 0, true, verbose, false);
+    let text = |verbose| {
+        lint_human(
+            &document,
+            &checks,
+            0,
+            true,
+            verbose,
+            false,
+            Arrange::default(),
+        )
+    };
     let lines: Vec<String> = text(false)
         .lines()
         .filter(|l| l.starts_with("- "))
@@ -752,6 +871,7 @@ fn human_shows_a_drop_in_as_its_fix_steps_then_offers_systemlint_fix() {
         true,
         false,
         false,
+        Arrange::default(),
     );
     assert!(!text.contains("printf"), "{text}");
     assert!(
@@ -772,23 +892,39 @@ fn rationale_and_references_reach_every_format_and_the_human_reference_urls_only
     let document = json!({"v": 1});
     let checks = lint(&document, &[rule], &[], "2026-11-11");
     assert_eq!(
-        lint_human(&document, &checks, 0, true, false, false),
+        lint_human(
+            &document,
+            &checks,
+            0,
+            true,
+            false,
+            false,
+            Arrange::default()
+        ),
         "Warning (5.0): [x/drop]\nDropped value\n- v: 0 was expected.\nRationale: a value [here] leaks.\nFix: drop it.\nReferences: CIS 1.2, Man page\n\n"
     );
     assert_eq!(
-        lint_human(&document, &checks, 0, true, true, false),
+        lint_human(&document, &checks, 0, true, true, false, Arrange::default()),
         "Warning (5.0): [x/drop]\nDropped value\n- v: 0 was expected.\nRationale: a value [here] leaks.\nFix: drop it.\nSee: CIS 1.2 <https://example.org/cis>\nSee: Man page <https://example.org/man>\n\n"
     );
     let tagged = format!("{EXPLAINED}tags: [lynis, 'cis-ubuntu-26.04:1.2']\n");
     let rule = compile("x/drop", systemlint::yaml::from_str(&tagged).unwrap()).unwrap();
     let checks = lint(&document, &[rule], &[], "2026-11-11");
-    let text = lint_human(&document, &checks, 0, true, false, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        true,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(text.contains("Tags: lynis\n"), "{text}");
     assert!(
         text.contains("References: cis-ubuntu-26.04:1.2, CIS 1.2, Man page\n"),
         "{text}"
     );
-    let text = lint_human(&document, &checks, 0, true, true, false);
+    let text = lint_human(&document, &checks, 0, true, true, false, Arrange::default());
     assert!(
         text.contains("References: cis-ubuntu-26.04:1.2\nSee: CIS 1.2"),
         "{text}"
@@ -847,7 +983,15 @@ fn a_wrapped_line_that_fills_80_columns_before_its_comma_breaks_earlier() {
         .collect();
     let checks = lint(&document, &rules, &[], "2026-11-20");
     for verbose in [true, false] {
-        let text = lint_human(&document, &checks, 0, verbose, verbose, false);
+        let text = lint_human(
+            &document,
+            &checks,
+            0,
+            verbose,
+            verbose,
+            false,
+            Arrange::default(),
+        );
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
         assert!(text.contains(&format!("{},\n", ids[0])), "{text}");
     }
@@ -874,6 +1018,7 @@ fn human_wraps_a_long_not_run_list_within_80_columns() {
         true,
         true,
         false,
+        Arrange::default(),
     );
     assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     assert!(
@@ -889,6 +1034,7 @@ fn human_wraps_a_long_not_run_list_within_80_columns() {
         false,
         false,
         false,
+        Arrange::default(),
     );
     assert!(
         summary.lines().all(|l| l.chars().count() <= 80),
@@ -911,6 +1057,7 @@ fn the_rationale_and_fix_labels_take_their_colours() {
         true,
         false,
         true,
+        Arrange::default(),
     );
     assert!(
         text.contains("\x1b[1;35mRationale:\x1b[0m a value [here] leaks."),
@@ -939,7 +1086,7 @@ fn plain_prints_a_rule_not_run_once_per_reason_whatever_its_subjects() {
         checks.iter().filter(|c| c.collector.is_some()).count() >= 3,
         "{checks:?}"
     );
-    let text = lint_plain(&document, &checks, true);
+    let text = lint_plain(&document, &checks, true, Arrange::default());
     assert_eq!(
         text.lines()
             .filter(|l| l.starts_with("not-run\t"))
@@ -955,7 +1102,7 @@ fn plain_prints_a_rule_not_run_once_per_reason_whatever_its_subjects() {
 #[test]
 fn plain_prints_one_tab_separated_line_per_finding() {
     let (document, checks) = sources();
-    let text = lint_plain(&document, &checks, false);
+    let text = lint_plain(&document, &checks, false, Arrange::default());
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 5, "{text}");
     assert_eq!(
@@ -975,6 +1122,111 @@ fn plain_prints_one_tab_separated_line_per_finding() {
             .iter()
             .all(|l| l.split('\t').count() == 6 && !l.contains('\x1b')),
         "{text}"
+    );
+}
+
+// Four failing rules, t/a and t/b tied at warning 5.0, each failing one subject.
+fn sortable() -> (Value, Vec<Check>) {
+    let document = json!({"t": {"a": {"z": 1}, "b": {"m": 1}, "c": {"k": 1}, "d": {"a": 1}}});
+    let rule = |id: &str, severity: &str, score: f64| {
+        let yaml = format!(
+            "fact: t.{}.*\nexpect: {{const: 0}}\nmessage: '{{subject}} is {{got}}'\nseverity: {severity}\nscore: {score}\n",
+            &id[2..]
+        );
+        compile(id, systemlint::yaml::from_str(&yaml).unwrap()).unwrap()
+    };
+    let rules = [
+        rule("t/b", "warning", 5.0),
+        rule("t/d", "info", 2.0),
+        rule("t/a", "warning", 5.0),
+        rule("t/c", "error", 7.0),
+    ];
+    let checks = lint(&document, &rules, &[], "2026-11-11");
+    (document, checks)
+}
+
+// The rule IDs of `text` in the order their first mention appears.
+fn rule_order(text: &str) -> Vec<&'static str> {
+    let at = |id: &str| {
+        text.find(&format!("[{id}]"))
+            .or_else(|| text.find(&format!("\t{id}\t")))
+    };
+    let mut seen: Vec<(usize, &str)> = ["t/a", "t/b", "t/c", "t/d"]
+        .into_iter()
+        .filter_map(|id| Some((at(id)?, id)))
+        .collect();
+    seen.sort();
+    seen.into_iter().map(|(_, id)| id).collect()
+}
+
+#[test]
+fn findings_follow_each_sort_key_and_rsort_is_its_exact_reverse_ties_by_rule() {
+    let (document, checks) = sortable();
+    let expected = [
+        (Sort::Severity, ["t/c", "t/a", "t/b", "t/d"]),
+        (Sort::Score, ["t/c", "t/a", "t/b", "t/d"]),
+        (Sort::Rule, ["t/a", "t/b", "t/c", "t/d"]),
+        (Sort::Subject, ["t/d", "t/c", "t/b", "t/a"]),
+    ];
+    for (key, order) in expected {
+        let reversed: Vec<&str> = order.iter().rev().copied().collect();
+        for (reverse, want) in [(false, order.to_vec()), (true, reversed)] {
+            let arrange = Arrange { key, reverse };
+            let human = lint_human(&document, &checks, 0, true, false, false, arrange);
+            let plain = lint_plain(&document, &checks, true, arrange);
+            let targets = lint_human_targets(
+                &document,
+                &checks,
+                0,
+                &[("ci/one", &document, &checks)],
+                (true, false, false),
+                arrange,
+            );
+            assert_eq!(
+                rule_order(&human),
+                want,
+                "{key:?} reverse {reverse}: {human}"
+            );
+            assert_eq!(
+                rule_order(&plain),
+                want,
+                "{key:?} reverse {reverse}: {plain}"
+            );
+            assert_eq!(
+                rule_order(&targets),
+                want,
+                "{key:?} reverse {reverse}: {targets}"
+            );
+        }
+    }
+    assert_eq!(
+        Arrange::default(),
+        Arrange {
+            key: Sort::Severity,
+            reverse: false
+        }
+    );
+}
+
+#[test]
+fn rsort_keeps_the_other_blocks_first_and_the_summary_last() {
+    let (document, mut checks) = sortable();
+    let tied = checks.iter_mut().find(|c| c.rule == "t/b").unwrap();
+    tied.outcome = Outcome::Unknown;
+    let arrange = Arrange {
+        key: Sort::Severity,
+        reverse: true,
+    };
+    let text = lint_human(&document, &checks, 0, false, false, false, arrange);
+    let unknown = text.find("[t/b]").unwrap();
+    let worst = text.find("[t/c]").unwrap();
+    let summary = text.find("Final report").unwrap();
+    assert!(unknown < worst && worst < summary, "{text}");
+    assert!(
+        text[worst..summary]
+            .lines()
+            .all(|l| !l.starts_with("Warning")),
+        "the worst prints last: {text}"
     );
 }
 
@@ -1012,9 +1264,20 @@ fn a_subject_of_several_keys_shows_its_last_and_keeps_all_of_them_for_waivers() 
         checks[0].message.as_deref(),
         Some("/usr is owned by uid 1000")
     );
-    assert!(lint_human(&document, &checks, 0, true, false, false).contains("\n- /usr: 1000.\n"));
     assert!(
-        lint_plain(&document, &checks, true)
+        lint_human(
+            &document,
+            &checks,
+            0,
+            true,
+            false,
+            false,
+            Arrange::default()
+        )
+        .contains("\n- /usr: 1000.\n")
+    );
+    assert!(
+        lint_plain(&document, &checks, true, Arrange::default())
             .contains("\tfiles/owner\t/usr\tis owned by uid 1000.\t")
     );
     for (glob, waived) in [
@@ -1062,6 +1325,7 @@ fn plain_drops_only_a_whole_leading_subject_from_the_message() {
             &document,
             &lint(&document, &[rule(m)], &[], "2026-11-11"),
             true,
+            Arrange::default(),
         )
         .split('\t')
         .nth(4)
@@ -1096,6 +1360,7 @@ fn plain_drops_only_a_whole_leading_subject_from_the_message() {
                 "2026-11-11",
             ),
             true,
+            Arrange::default(),
         )
         .trim_end()
         .split('\t')
@@ -1186,7 +1451,15 @@ fn two_selected_rules_in_conflict_print_one_block_and_fail_nothing() {
             Some(Outcome::Fail)
         )
     );
-    let human = lint_human(&json!({}), &checks, 0, false, false, false);
+    let human = lint_human(
+        &json!({}),
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     let line = "Conflict: pw/keep (nist:5.1.1.2) and pw/rotate (cis:5.4.1.1) contradict each other, so none of them counts; keep the standard you follow with --prefer nist or --prefer cis.\nRationale of pw/keep: forced changes breed weak passwords.\nRationale of pw/rotate: a stolen password works forever.\n";
     assert_eq!(human.matches("Conflict:").count(), 1, "{human}");
     assert!(human.contains(line), "{human}");
@@ -1206,7 +1479,7 @@ fn two_selected_rules_in_conflict_print_one_block_and_fail_nothing() {
     let json: Value = serde_json::from_str(&lint_json(&json!({}), &checks)).unwrap();
     assert_eq!(json["summary"]["conflict"], 2, "{json}");
     assert_eq!(
-        lint_plain(&json!({}), &checks, true)
+        lint_plain(&json!({}), &checks, true, Arrange::default())
             .matches("conflict\t")
             .count(),
         2
@@ -1263,7 +1536,15 @@ fn human_numbers_fix_steps_and_shows_each_command_and_file_line_alone_below_its_
     let rule = compile("x/steps", systemlint::yaml::from_str(yaml).unwrap()).unwrap();
     let document = json!({"files": {"/etc/a": 1}});
     let checks = lint(&document, &[rule], &[], "2026-11-18");
-    let text = lint_human(&document, &checks, 0, true, false, false);
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        true,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(
         text.contains("Fix:\n  1. Add these lines to “/etc/a”:\n       one /etc/a\n       two\n  2. Then run.\n       reload /etc/a\n"),
         "{text}"
@@ -1296,13 +1577,21 @@ fn human_colours_quoted_values_and_paths_only_when_colour_is_on() {
     let rule = compile("x/paint", systemlint::yaml::from_str(yaml).unwrap()).unwrap();
     let document = json!({"files": {"/etc/a": 1}});
     let checks = lint(&document, &[rule], &[], "2026-11-18");
-    let plain = lint_human(&document, &checks, 0, true, false, false);
+    let plain = lint_human(
+        &document,
+        &checks,
+        0,
+        true,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(!plain.contains('\x1b'), "{plain}");
     assert!(
         plain.contains("Open “thing”"),
         "plain keeps the quotes: {plain}"
     );
-    let painted = lint_human(&document, &checks, 0, true, false, true);
+    let painted = lint_human(&document, &checks, 0, true, false, true, Arrange::default());
     assert!(painted.contains("Open \x1b[36m“thing”\x1b[0m"), "{painted}");
     assert!(
         painted.contains("\x1b[36m/etc/b\x1b[0m."),
@@ -1321,7 +1610,15 @@ fn compliance_rows_name_each_standard_and_hide_mapped_tags_by_default() {
     let mut pass = judged(Outcome::Pass, 0.0);
     pass.standards = vec!["cis".into()];
     let checks = vec![fail, other, pass];
-    let text = lint_human(&json!({}), &checks, 0, false, false, false);
+    let text = lint_human(
+        &json!({}),
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(text.contains("Final report\n\nRating"), "{text}");
     assert!(
         text.contains("cis               no violations found\n"),
@@ -1339,12 +1636,28 @@ fn compliance_rows_name_each_standard_and_hide_mapped_tags_by_default() {
         text.contains("References: stig-ubuntu-26.04:V-1\n"),
         "{text}"
     );
-    let verbose = lint_human(&json!({}), &checks, 0, false, true, false);
+    let verbose = lint_human(
+        &json!({}),
+        &checks,
+        0,
+        false,
+        true,
+        false,
+        Arrange::default(),
+    );
     assert!(
         verbose.contains("References: stig-ubuntu-26.04:V-1, hipaa:164.312(b)\n"),
         "{verbose}"
     );
-    let green = lint_human(&json!({}), &checks, 0, false, false, true);
+    let green = lint_human(
+        &json!({}),
+        &checks,
+        0,
+        false,
+        false,
+        true,
+        Arrange::default(),
+    );
     assert!(
         green.contains("\x1b[32mno violations found\x1b[0m"),
         "{green}"

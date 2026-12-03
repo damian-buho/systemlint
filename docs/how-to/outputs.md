@@ -29,6 +29,16 @@ POSIX locales, or one CLDR does not know, print plain digits. The other
 formats keep every number as it is, for the tools that read them; JSON and
 SARIF carry every control tag a rule has, the mapped frameworks included.
 
+The human report and `--plain` list the findings worst first: highest level,
+then highest score, then rule ID. `--sort KEY` picks another order, by
+`severity`, `score`, `rule` or `subject` (the first failing subject), ties
+settled by rule ID; `--rsort KEY` prints the same order reversed, so in a long
+report the worst finding sits last, next to the prompt. The blocks for rules
+not run, unknown, waived or in conflict keep their place before the findings,
+and the `Final report` rows stay last. `check.sort` and `check.reverse: true`
+set the default; either flag replaces both. JSON, SARIF and textfile keep
+their fixed order for the tools that read them.
+
 ## SARIF
 
 `--format sarif` writes a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html)

@@ -16,7 +16,7 @@ use systemlint::discovery::{self, Trust};
 use systemlint::judge::{self, Rule};
 use systemlint::net;
 use systemlint::numbers;
-use systemlint::report::{self, Colour, FailOn, Format};
+use systemlint::report::{self, Arrange, Colour, FailOn, Format, Sort};
 use systemlint::rules::Library;
 use systemlint::source::Root;
 use systemlint::{collector, crash, document, progress, rules, runner, targets, trail};
@@ -302,6 +302,12 @@ struct Look {
     /// Colour the human report: auto, always or never; auto is off under NO_COLOR, SYSTEMLINT_NO_COLOR, TERM=dumb or off a terminal [default: check.color, else auto]
     #[arg(long, value_enum, value_name = "WHEN")]
     color: Option<Colour>,
+    /// Order the findings of the human and plain reports by severity, score, rule or subject [default: check.sort, else severity]
+    #[arg(long, value_enum, value_name = "KEY", conflicts_with = "rsort")]
+    sort: Option<Sort>,
+    /// Order the findings as --sort does, reversed, so the worst prints last, next to the prompt [default: check.reverse]
+    #[arg(long, value_enum, value_name = "KEY")]
+    rsort: Option<Sort>,
     /// Add each failing rule’s rationale and references, from the global `--verbose`
     #[arg(skip)]
     verbose: bool,
@@ -1081,16 +1087,32 @@ fn lint(
         let color = look.color.or(config.check.color).unwrap_or(Colour::Auto);
         log::debug!("report as {format:?}, plain {plain}, colour {color:?}");
         let on = report::colour(color, |n| std::env::var(n).ok(), terminal);
+        let arrange = match (look.sort, look.rsort) {
+            (Some(key), _) => Arrange {
+                key,
+                reverse: false,
+            },
+            (None, Some(key)) => Arrange { key, reverse: true },
+            (None, None) => Arrange {
+                key: config.check.sort.unwrap_or_default(),
+                reverse: config.check.reverse.unwrap_or(false),
+            },
+        };
+        log::debug!(
+            "findings by {:?}, reversed {}",
+            arrange.key,
+            arrange.reverse
+        );
         let human = |doc: &Value, checks: &[judge::Check], left_out: usize| {
-            report::lint_human(doc, checks, left_out, quiet, look.verbose, on)
+            report::lint_human(doc, checks, left_out, quiet, look.verbose, on, arrange)
         };
         let text = match format {
             Format::Human if plain => others.iter().fold(
-                report::lint_plain(&document, &checks, quiet),
+                report::lint_plain(&document, &checks, quiet, arrange),
                 |out, (key, doc, checks)| {
                     format!(
                         "{out}target\t{key}\n{}",
-                        report::lint_plain(doc, checks, quiet)
+                        report::lint_plain(doc, checks, quiet, arrange)
                     )
                 },
             ),
@@ -1101,6 +1123,7 @@ fn lint(
                 left_out,
                 &others,
                 (quiet, look.verbose, on),
+                arrange,
             ),
             Format::Json => report::lint_json_targets(&document, &checks, &others),
             Format::Sarif => report::lint_sarif_targets(&document, &checks, &others),

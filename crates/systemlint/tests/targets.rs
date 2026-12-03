@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use systemlint::judge::{Outcome, compile, lint};
-use systemlint::report::{lint_human_targets, lint_textfile_targets};
+use systemlint::report::{Arrange, lint_human_targets, lint_textfile_targets};
 use systemlint::runner::{Inside, OUTPUT_CAP, apparmor_label, bounding, filtered, run};
 use systemlint::source::Root;
 use systemlint::targets::{changed, discover};
@@ -288,7 +288,14 @@ fn human_prints_one_block_per_rule_across_targets_and_names_where_it_holds() {
         ("c", &other, c.as_slice()),
         ("d", &shut, d.as_slice()),
     ];
-    let text = lint_human_targets(&open, &host, 0, &targets, (false, false, false));
+    let text = lint_human_targets(
+        &open,
+        &host,
+        0,
+        &targets,
+        (false, false, false),
+        Arrange::default(),
+    );
     assert_eq!(text.matches("[x/mode]\nOpen file").count(), 1, "{text}");
     assert!(text.contains("In the host, a, b:\n- /a"), "{text}");
     assert!(text.contains("In c:\n- /b"), "{text}");
@@ -302,13 +309,27 @@ fn human_prints_one_block_per_rule_across_targets_and_names_where_it_holds() {
         ("b", &open, b.as_slice()),
         ("d", &shut, d.as_slice()),
     ];
-    let text = lint_human_targets(&open, &host, 0, &most, (true, false, false));
+    let text = lint_human_targets(
+        &open,
+        &host,
+        0,
+        &most,
+        (true, false, false),
+        Arrange::default(),
+    );
     assert!(
         text.contains("In the host and every container except d:\n"),
         "{text}"
     );
     let all = [("a", &open, a.as_slice())];
-    let text = lint_human_targets(&open, &host, 0, &all, (true, false, false));
+    let text = lint_human_targets(
+        &open,
+        &host,
+        0,
+        &all,
+        (true, false, false),
+        Arrange::default(),
+    );
     assert!(
         text.contains("In the host and every container:\n"),
         "{text}"
@@ -340,7 +361,15 @@ fn human_says_which_image_ships_a_path_the_container_never_changed() {
     });
     let rules = [rule("x/mode", "files"), rule("x/mount", "mounts")];
     let checks = lint(&document, &rules, &[], "2026-11-16");
-    let text = systemlint::report::lint_human(&document, &checks, 0, true, false, false);
+    let text = systemlint::report::lint_human(
+        &document,
+        &checks,
+        0,
+        true,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(
         text.contains("- files./etc/a:7: 0 was expected, as kiota.ch/b19/ubuntu ships it.\n")
             && text.contains("- files./etc/b:7: 0 was expected.\n"),
@@ -375,7 +404,14 @@ fn human_prints_a_subject_shared_by_containers_once_beside_the_ones_they_differ_
     );
     let host = json!({"files": {}});
     let targets = [("a", &a, ja.as_slice()), ("b", &b, jb.as_slice())];
-    let text = lint_human_targets(&host, &[], 0, &targets, (true, false, false));
+    let text = lint_human_targets(
+        &host,
+        &[],
+        0,
+        &targets,
+        (true, false, false),
+        Arrange::default(),
+    );
     assert_eq!(text.matches("- files./a:").count(), 1, "{text}");
     assert!(
         text.contains(
@@ -405,7 +441,14 @@ fn human_joins_an_unknown_subject_shared_by_targets_once() {
     );
     let host = json!({"files": {}});
     let targets = [("a", &a, ja.as_slice()), ("b", &b, jb.as_slice())];
-    let text = lint_human_targets(&host, &[], 0, &targets, (true, false, false));
+    let text = lint_human_targets(
+        &host,
+        &[],
+        0,
+        &targets,
+        (true, false, false),
+        Arrange::default(),
+    );
     assert_eq!(text.matches("- /a:").count(), 1, "{text}");
     assert!(text.contains("In every container:\n- /a:"), "{text}");
     assert!(text.contains("In a:\n- /c:"), "{text}");
@@ -422,6 +465,7 @@ fn human_offers_systemlint_fix_after_the_fix_steps_it_makes() {
         0,
         &[],
         (true, false, false),
+        Arrange::default(),
     );
     assert!(
         text.contains("Fix:\n  1. Add this line:\n       blacklist atm\nOr let systemlint make the change:\n  systemlint fix --tags x/drop\n"),
@@ -457,7 +501,14 @@ fn human_keeps_each_targets_closing_text_with_its_own_subjects() {
         ("c", &c, jc.as_slice()),
         ("n", &n, jn.as_slice()),
     ];
-    let text = lint_human_targets(&host, &jh, 0, &targets, (true, false, false));
+    let text = lint_human_targets(
+        &host,
+        &jh,
+        0,
+        &targets,
+        (true, false, false),
+        Arrange::default(),
+    );
     assert_eq!(text.matches("In m:").count(), 1, "{text}");
     assert!(
         text.contains("In m:\n- mounts./tmp: 0 was expected.\nFix: remount /tmp.\n"),
@@ -481,7 +532,15 @@ fn human_fixes_a_shipped_path_in_the_image_build_and_never_offers_fix_in_a_conta
         "files": {"/etc/a": 1, "/etc/b c": 1, "/etc/d": 1, "/etc/e": 0},
     });
     let checks = lint(&document, &rules, &[], "2026-11-17");
-    let text = systemlint::report::lint_human(&document, &checks, 0, true, false, false);
+    let text = systemlint::report::lint_human(
+        &document,
+        &checks,
+        0,
+        true,
+        false,
+        false,
+        Arrange::default(),
+    );
     assert!(
         text.contains("Fix where the image’s build adds “/etc/a”, “/etc/b c”: add them owned by root, with “COPY --chown=0:0” or “install --owner=root --group=root”, then rebuild it.\n"),
         "one step gathers every shipped path: {text}"

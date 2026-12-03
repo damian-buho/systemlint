@@ -73,6 +73,8 @@ check:
   format: sarif        # the default --format: human, json, sarif or textfile
   color: never         # the default --color: auto, always or never
   plain: true          # the default --plain; --no-plain or --format undoes it
+  sort: subject        # the default --sort: severity, score, rule or subject
+  reverse: true        # with sort, the default --rsort; either flag replaces both
   waivers: []
   rulesets: {}
 fix:
