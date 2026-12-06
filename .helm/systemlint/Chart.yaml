@@ -10,8 +10,8 @@ apiVersion: v2
 name: systemlint
 description: Linter for operating systems, from apt sources to file permissions
 type: application
-version: 0.269.0
-appVersion: 0.269.0
+version: 0.269.1
+appVersion: 0.269.1
 kubeVersion: '>=1.30.0-0'
 sources:
   - https://kiota.ch/damian-buho/systemlint
@@ -30,5 +30,5 @@ dependencies:
 annotations:
   artifacthub.io/images: |
     - name: systemlint
-      image: docker.io/damianbuho/systemlint:0.269.0
+      image: docker.io/damianbuho/systemlint:0.269.1
   artifacthub.io/license: AGPL-3.0-only
