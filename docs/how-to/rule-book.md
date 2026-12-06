@@ -26,6 +26,29 @@ model how it combines them, so the subject reported is the one exposed:
 - it accepts IPv4 source routing only when both the interface key and `all`
   are on, so `ip-routing/ipv4-source-route` fails an interface only when both are
 
+## Facts, then conditions
+
+A rule has two parts: a fact and a condition on it. A collector extracts
+every value: a command’s output, a file, a plugin op that derives a value
+from other facts. A rule’s condition only compares that value with a
+constant, a var or another fact. This is a hard rule.
+
+A condition never computes, converts, parses or joins:
+
+- no arithmetic: a share of a limit is a `used-percent` fact the op writes,
+  judged with `expect: {maximum: 80}`
+- no `int()` or `double()`: the op writes the type the rule compares
+- no splitting a key with `bound`: the op writes the port, the user or the
+  path as a field of its own
+- no lookup across another map (`facts.a.exists(…)`): the op joins the two and
+  writes the answer; a `{path}` segment and `same` are the declarative way to
+  key one fact by another
+
+A value no fact holds yet is a new collector or op, never a longer
+expression. A fact can then be read, waived, shown with `facts` and tested on
+its own, and the condition stays a line anyone can check against the
+standard.
+
 ## Conflicting standards
 
 A rule judges what is good for the system, not what a distribution ships: a
