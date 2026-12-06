@@ -28,26 +28,28 @@ model how it combines them, so the subject reported is the one exposed:
 
 ## Facts, then conditions
 
-A rule has two parts: a fact and a condition on it. A collector extracts
-every value: a command’s output, a file, a plugin op that derives a value
-from other facts. A rule’s condition only compares that value with a
-constant, a var or another fact. This is a hard rule.
+A check has two parts: a fact, and a condition on it. A collector runs a
+command or reads a file, and a parse op turns what it got into facts as they
+are. The rule’s condition judges them: a schema keyword, or `x-cel` with
+its arithmetic. This is a hard rule.
 
-A condition never computes, converts, parses or joins:
+The collect side never decides and never reprocesses:
 
-- no arithmetic: a share of a limit is a `used-percent` fact the op writes,
-  judged with `expect: {maximum: 80}`
-- no `int()` or `double()`: the op writes the type the rule compares
-- no splitting a key with `bound`: the op writes the port, the user or the
-  path as a field of its own
-- no lookup across another map (`facts.a.exists(…)`): the op joins the two and
-  writes the answer; a `{path}` segment and `same` are the declarative way to
-  key one fact by another
+- no condition in the command: no `if`, `test`, `[ … ]`, comparison or
+  threshold, and no `sh -c` wrapper to hold one
+- no pipeline (`grep`, `awk`, `sed`, `cut`, `wc`, `sort`) where a parse op
+  (`kv`, `words`, `match`, `json`) reads the output
+- no verdict written into a fact: a boolean such as `too-big` is a condition
+  the rule should hold
 
-A value no fact holds yet is a new collector or op, never a longer
-expression. A fact can then be read, waived, shown with `facts` and tested on
-its own, and the condition stays a line anyone can check against the
-standard.
+Not `sh -c 'test "$(stat -c %s f)" -gt 5'`, but `stat` into
+`files.f.size` and `expect: {maximum: 5}`. The fact then shows in `facts`,
+a waiver can name it, and another rule or a stricter standard judges the
+same value with its own threshold.
+
+Narrowing what is read stays allowed: `apt-config` names only the keys its
+rules judge, so no password enters the facts, and `exec-from.keep` picks
+the accounts worth a command.
 
 ## Conflicting standards
 

@@ -16,11 +16,12 @@ Every line systemlint prints is actionable and every finding is real: zero false
 - Human output is for people, never an infodump: no command lists, timings or internals at default verbosity (`-v` has them), empty lines between blocks, counts one per line. Texts follow `docs/how-to/rule-book.md#words`.
 - Silence for what was not asked: an opt-in collector left off (`--image-config`, `--network`) prints no block in human output, only its count.
 - Facts, then conditions (hard rule):
-    - A collector extracts every value a rule needs, derived ones included, and saves it as a fact. The source is a command’s output, a file or a plugin op.
-    - A rule only compares a fact with a constant, a var or another fact.
-    - A rule never computes, converts, parses or joins: no arithmetic, no `int()`/`double()`, no splitting a key, no lookup across another map.
-    - Example: not `x-cel: "double(self) * 100.0 < 80.0 * double(facts.fs.max)"`, but an op that writes `used-percent` and `expect: {maximum: 80}`.
-    - A value no fact holds yet is a new collector or op, never a longer expression. See `docs/how-to/rule-book.md#facts-then-conditions`.
+    - A collector runs a command or reads a file, and a parse op turns the output into facts as they are. That is all the collect side does.
+    - The collect side never decides: no `if`, `test`, `[ … ]`, comparison or threshold, and no `sh -c` wrapper to hold one.
+    - It never reprocesses either: no `grep`, `awk`, `sed`, `cut`, `wc` or `sort` pipeline where a parse op (`kv`, `words`, `match`, `json`) reads the output.
+    - Every judgement lives in the rule’s condition: a schema keyword or `x-cel`, arithmetic included.
+    - Example: not `sh -c 'test "$(stat -c %s f)" -gt 5'`, but `stat` into `files.f.size` and `expect: {maximum: 5}`.
+    - Narrowing what is read, for privacy or cost (`apt-config` naming the judged keys, `exec-from.keep`), is allowed. Writing a verdict into a fact is not. See `docs/how-to/rule-book.md#facts-then-conditions`.
 - A finding judges the risk, never the mere presence: a value normal for its owner (a snap’s generated unit, a container image’s own environment, a root-owned read-only path) is not a finding.
 
 ## Key facts

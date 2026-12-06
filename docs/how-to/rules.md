@@ -221,10 +221,8 @@ cannot read fails the rule.
 ### Expressions
 
 `x-cel` holds a [CEL](https://github.com/google/cel-spec) expression that must
-be true, for what a schema cannot say: one fact against another. It compares
-and never computes: arithmetic, conversion, parsing and joins belong in the
-op that writes the fact ([rule book](rule-book.md#facts-then-conditions)). It
-works wherever a schema does (`expect`, a `facts` entry, `when`,
+be true, for what a schema cannot say: one fact against another, or
+arithmetic. It works wherever a schema does (`expect`, a `facts` entry, `when`,
 `keys`):
 
 ```yaml
@@ -240,7 +238,8 @@ expect: {x-cel: "self < facts.sysctl.settings.vm.dirty_ratio"}
 | `bound` | the keys the rule’s `*`s bound, in order: `bound[0]` |
 
 A JSON integer is a CEL `int`, a fraction a `double`, and CEL never mixes the
-two, so an op writes the type its rules compare. An expression that cannot decide (a missing key, a value of the wrong type, a
+two: `double(self) * 0.9` compares with a share, `self * 2` with an integer.
+An expression that cannot decide (a missing key, a value of the wrong type, a
 result that is not `true` or `false`, more than 10 000 iterations of `all`,
 `exists`, `map` or `filter`) makes the check `unknown`, naming the expression,
 never a failure; `has(facts.a.b)` asks for a key without that. An expression
@@ -336,7 +335,7 @@ environment read unless `from-env` names it. The load fails, naming the var and
 the ruleset, when a var has no value and no default, when an entry names a var
 its ruleset does not declare, or when a value names a var no ruleset declares.
 A number var declares its inclusive `minimum` and `maximum`, and the load fails
-on a value outside them, so no setting reaches a rule’s condition unchecked.
+on a value outside them, so no setting reaches a rule’s arithmetic unchecked.
 
 ## Selecting rules
 
