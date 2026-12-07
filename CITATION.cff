@@ -31,5 +31,5 @@ keywords:
   - file-permissions
 repository-code: https://kiota.ch/damian-buho/systemlint
 license: AGPL-3.0-only
-version: 0.269.1
-date-released: "2026-12-06"
+version: 0.269.2
+date-released: "2026-12-07"
