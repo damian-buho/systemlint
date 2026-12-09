@@ -36,6 +36,10 @@ url.workspace = true
 wait-timeout.workspace = true
 x509-parser.workspace = true
 
+[build-dependencies]
+serde.workspace = true
+serde-saphyr.workspace = true
+
 [dev-dependencies]
 rcgen.workspace = true
 seccompiler.workspace = true

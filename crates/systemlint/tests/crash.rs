@@ -5,7 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use systemlint::crash::{ISSUES, directory, issue_url, report, save};
+use systemlint::crash::{ISSUES, directory, issue_links, issue_url, report, save};
 
 #[test]
 fn the_directory_prefers_an_absolute_xdg_state_home() {
@@ -73,11 +73,29 @@ fn a_saved_report_is_private_in_a_private_directory() {
 
 #[test]
 fn the_issue_url_is_encoded_and_leaves_the_args_out() {
-    let url = issue_url("a b/ü", "src/x.rs:1:2");
+    let url = issue_url("https://forge.invalid/o/r/issues", "a b/ü", "src/x.rs:1:2");
     assert!(
-        url.starts_with(&format!("{ISSUES}?title=crash%3A%20a%20b%2F%C3%BC&body=")),
+        url.starts_with(
+            "https://forge.invalid/o/r/issues/new?title=crash%3A%20a%20b%2F%C3%BC&body="
+        ),
         "{url}"
     );
     assert!(url.contains("src%2Fx.rs%3A1%3A2"), "{url}");
     assert!(!url.contains(' '), "{url}");
+}
+
+#[test]
+fn the_crash_line_offers_every_projectfile_tracker_in_order() {
+    assert!(ISSUES.len() >= 2, "{ISSUES:?}");
+    let links = issue_links("m", "l");
+    let starts: Vec<usize> = ISSUES
+        .iter()
+        .map(|t| {
+            links
+                .find(&format!("{t}/new?title="))
+                .unwrap_or_else(|| panic!("{t} missing from {links}"))
+        })
+        .collect();
+    assert!(starts.is_sorted(), "{links}");
+    assert_eq!(links.matches(" or ").count(), ISSUES.len() - 1, "{links}");
 }

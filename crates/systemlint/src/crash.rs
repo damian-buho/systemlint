@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use systemlint_protocol::VERSION;
 
-/// The page a new issue is filed on.
-pub const ISSUES: &str = "https://kiota.ch/damian-buho/systemlint/issues/new";
+/// Every issue tracker the projectfile names, the preferred first.
+pub const ISSUES: &[&str] = include!(concat!(env!("OUT_DIR"), "/issues.rs"));
 
 /// Replaces the default panic message with one line naming the saved report, or the whole report when it can’t be saved.
 pub fn install() {
@@ -41,10 +41,15 @@ pub fn install() {
             Ok(path) => eprintln!(
                 "systemlint crashed: {message}. The report is in {}; please file it at {}",
                 path.display(),
-                issue_url(&message, &location)
+                issue_links(&message, &location)
             ),
             Err(error) => eprintln!(
-                "systemlint crashed and can’t save a report ({error}); please file this at {ISSUES}:\n{text}"
+                "systemlint crashed and can’t save a report ({error}); please file this at {}:\n{text}",
+                ISSUES
+                    .iter()
+                    .map(|t| format!("{t}/new"))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
             ),
         }
     }));
@@ -102,15 +107,28 @@ pub fn save(dir: &Path, text: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// A new-issue link with the title and body filled in, the arguments left out since they may name private paths.
-pub fn issue_url(message: &str, location: &str) -> String {
+/// One pre-filled new-issue link per tracker, joined with “or”.
+pub fn issue_links(message: &str, location: &str) -> String {
+    ISSUES
+        .iter()
+        .map(|tracker| issue_url(tracker, message, location))
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+/// A new-issue link on `tracker` with the title and body filled in, the arguments left out since they may name private paths.
+pub fn issue_url(tracker: &str, message: &str, location: &str) -> String {
     let title = format!("crash: {message}");
     let body = format!(
         "systemlint {VERSION} on {} {} crashed at {location}.\n\nAttach the crash report it printed the path of.",
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    format!("{ISSUES}?title={}&body={}", encode(&title), encode(&body))
+    format!(
+        "{tracker}/new?title={}&body={}",
+        encode(&title),
+        encode(&body)
+    )
 }
 
 /// Percent-encodes every byte but the URL’s unreserved characters.
