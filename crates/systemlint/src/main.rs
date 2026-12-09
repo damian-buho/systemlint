@@ -87,7 +87,7 @@ const SUMMARY: &str = "Collects operating system facts and lints them with decla
     before_help = "Examples:\n  systemlint check\n  systemlint facts --root /mnt/image -o image.facts.yaml\n  systemlint check image.facts.yaml\n  systemlint plugin list"
 )]
 #[command(
-    after_help = format!("Docs: https://kiota.ch/damian-buho/systemlint\nIssues: {}", crash::ISSUES.join(" or "))
+    after_help = format!("Issues: {}\nDocs: https://kiota.ch/damian-buho/systemlint", crash::ISSUES.join(" or "))
 )]
 struct Cli {
     /// Configuration file over SYSTEMLINT_CONFIG, ./.systemlint.yaml, ~/.config/systemlint/config.yaml and /etc/systemlint/config.yaml, merged key by key
