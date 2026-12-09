@@ -885,10 +885,10 @@ jobs:
             ${{ vars.D9T_JS_TOOLS_IMAGE || format('{0}/d9t/js-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} auto-jsonlint,auto-markdownlint,auto-textlint -
             ${{ vars.D9T_MISC_TOOLS_IMAGE || format('{0}/d9t/misc-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} auto-clamav,auto-i18n,auto-shellcheck -
             ${{ vars.D9T_PYTHON_TOOLS_IMAGE || format('{0}/d9t/python-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} auto-yamllint,reuse -
-            ${{ vars.D9T_RUST_TOOLS_IMAGE || format('{0}/d9t/rust-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} auto-cargo-audit,auto-cargo-machete,auto-cargo-nextest,auto-cargo-shear,auto-dotenv-linter,auto-zizmor,cargo -
+            ${{ vars.D9T_RUST_TOOLS_IMAGE || format('{0}/d9t/rust-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} auto-cargo-audit,auto-cargo-machete,auto-cargo-nextest,auto-cargo-shear,auto-dotenv-linter,auto-zizmor,cargo,sh -
             ${{ vars.D9T_R_TOOLS_IMAGE || format('{0}/d9t/r-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} auto-cffr-validate -
             ${{ vars.DOCKER_CLI_IMAGE || 'docker' }} 29.8.1-cli sh -
-            ${{ vars.HADOLINT_IMAGE || 'hadolint/hadolint' }} v2.15.1 hadolint -
+            ${{ vars.HADOLINT_IMAGE || 'hadolint/hadolint' }} v2.16.1 hadolint -
             ${{ vars.IGNORELINT_IMAGE || format('{0}/ignorelint', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }} ${{ env.M6E_TAG }} ignorelint -
             ${{ vars.PF_BRIDGE_IMAGE || format('{0}/bridge', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/projectfile-org') }} ${{ env.M6E_TAG }} pf-bridge -
             ${{ vars.PF_CLI_IMAGE || format('{0}/cli', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/projectfile-org') }} ${{ env.M6E_TAG }} pf-cli -
@@ -1388,7 +1388,7 @@ jobs:
         with:
           image: ${{ vars.D9T_RUST_TOOLS_IMAGE || format('{0}/d9t/rust-tools', vars.SOURCE_DOCKER_REGISTRY || 'ghcr.io/damian-buho') }}
           version: ${{ env.M6E_TAG }}
-          run: cargo sort --workspace --check --check-format
+          run: sh -c 'if grep --quiet --line-regexp --fixed-strings "[workspace]" Cargo.toml; then exec cargo sort --workspace --check --check-format; fi; exec cargo sort --check --check-format'
       - name: compose-config-check
         if: vars.CI_SKIP_SOURCE_PASSES_LINT != 'true' && vars.CI_SKIP_COMPOSE_CONFIG_CHECK != 'true'
         run: .makefile/container/scripts/compose-config.sh
@@ -1417,7 +1417,7 @@ jobs:
         uses: projectfile-org/actions/run-tool@5ebde8f75c211a8847388e668bc47b0b34a26ac6 # v1
         with:
           image: ${{ vars.HADOLINT_IMAGE || 'hadolint/hadolint' }}
-          version: v2.15.1
+          version: v2.16.1
           pull: missing
           run: hadolint Dockerfile
       - name: ignorelint-check
