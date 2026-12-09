@@ -181,7 +181,7 @@ Stamp the projectfile version into Cargo.lock, keeping every locked dependency
 
 Sort Cargo.toml dependencies in place
 
-`cargo sort --workspace --check-format`
+`sh -c 'if grep --quiet --line-regexp --fixed-strings "[workspace]" Cargo.toml; then exec cargo sort --workspace --check-format; fi; exec cargo sort --check-format'`
 
 > Image: D9T_RUST_TOOLS_IMAGE
 
@@ -829,7 +829,7 @@ Check that Rust source is formatted with rustfmt
 
 Check that Cargo.toml dependencies are sorted
 
-`cargo sort --workspace --check --check-format`
+`sh -c 'if grep --quiet --line-regexp --fixed-strings "[workspace]" Cargo.toml; then exec cargo sort --workspace --check --check-format; fi; exec cargo sort --check --check-format'`
 
 > Image: D9T_RUST_TOOLS_IMAGE
 
