@@ -13,7 +13,7 @@ projectfile:
     # primary ref of org.projectfile.sinks
     repository: docker.io/damianbuho/systemlint
     # identity.version
-    tag: 0.269.2
+    tag: 0.269.3
     digest: ""
   # implicit unit
   shape: singleton
