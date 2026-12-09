@@ -137,8 +137,8 @@ Clona el repositorio y ejecuta `make`: cada paso de compilación, destino y punt
 
 ## Enlaces
 
-- [Incidencias en Codeberg](https://codeberg.org/damian-buho/systemlint/issues)
 - [Incidencias en GitHub](https://github.com/damian-buho/systemlint/issues)
+- [Incidencias en Codeberg](https://codeberg.org/damian-buho/systemlint/issues)
 - [Especificación de Projectfile](https://projectfile.org)
 
 ## Licencia

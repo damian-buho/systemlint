@@ -135,8 +135,8 @@ Clone the repository and run `make` — every build step, target and entry point
 
 ## Links
 
-- [Issues on Codeberg](https://codeberg.org/damian-buho/systemlint/issues)
 - [Issues on GitHub](https://github.com/damian-buho/systemlint/issues)
+- [Issues on Codeberg](https://codeberg.org/damian-buho/systemlint/issues)
 - [Projectfile Specification](https://projectfile.org)
 
 ## License

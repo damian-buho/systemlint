@@ -137,8 +137,8 @@ docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEA
 
 ## Посилання
 
-- [Задачі на Codeberg](https://codeberg.org/damian-buho/systemlint/issues)
 - [Задачі на GitHub](https://github.com/damian-buho/systemlint/issues)
+- [Задачі на Codeberg](https://codeberg.org/damian-buho/systemlint/issues)
 - [Специфікація Projectfile](https://projectfile.org)
 
 ## Ліцензія

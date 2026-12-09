@@ -99,7 +99,8 @@ links:
       en: Issues on GitHub
       es: Incidencias en GitHub
       uk: Задачі на GitHub
-    priority: 80
+    preferred: true
+    priority: 95
     tags:
       - support
       - readme
