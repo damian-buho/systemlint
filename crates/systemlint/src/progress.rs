@@ -65,12 +65,18 @@ pub fn reached(document: &Value, collectors: &[Collector]) -> Vec<String> {
 }
 
 /// The closing line of a run that reached the network, naming each target asked; the time spent and the commands run go to the log only.
-pub fn finished(elapsed: Duration, commands: &[String], reached: &[String]) -> Option<String> {
+pub fn finished(
+    elapsed: Duration,
+    commands: &[String],
+    reached: &[String],
+    quiet: bool,
+) -> Option<String> {
     log::info!(
         "collected in {:.1} s, ran {} commands: {}",
         elapsed.as_secs_f64(),
         commands.len(),
         commands.join(", ")
     );
-    (!reached.is_empty()).then(|| format!("Asked the network about {}.", reached.join(", ")))
+    (!reached.is_empty() && !quiet)
+        .then(|| format!("Asked the network about {}.", reached.join(", ")))
 }

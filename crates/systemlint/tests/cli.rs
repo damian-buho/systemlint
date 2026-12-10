@@ -1179,23 +1179,3 @@ fn rules_markdown_writes_a_page_per_rule_under_output() {
     );
     assert_eq!(code, 2, "{stderr}");
 }
-
-#[test]
-fn a_network_target_is_named_unless_quiet() {
-    let dir = base("network-line");
-    let collectors = dir.join("collectors");
-    std::fs::create_dir(&collectors).unwrap();
-    std::fs::write(
-        collectors.join("net.yaml"),
-        "id: net\nnetwork: true\nread: {addr: [\"127.0.0.1:1\"]}\nparse: {plugin: formats, op: probes}\ninto: probes.net\n",
-    )
-    .unwrap();
-    let config = format!("collect: {{directories: [{}]}}\n", collectors.display());
-    let (_, stderr) = run(&dir, &config, &["--network", "facts"]);
-    assert!(
-        stderr.contains("Asked the network about 127.0.0.1:1."),
-        "{stderr}"
-    );
-    let (_, quiet) = run(&dir, &config, &["--quiet", "--network", "facts"]);
-    assert!(!quiet.contains("Asked the network"), "{quiet}");
-}

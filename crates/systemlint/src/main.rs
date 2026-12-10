@@ -578,9 +578,8 @@ fn gather(
         started.elapsed(),
         &progress::commands(&document, &collectors),
         &progress::reached(&document, &collectors),
-    )
-    .filter(|_| !quiet)
-    {
+        quiet,
+    ) {
         note(line);
     }
     if collectors.is_empty() && !quiet {

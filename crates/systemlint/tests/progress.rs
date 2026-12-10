@@ -21,12 +21,13 @@ fn collector(id: &str, exec: Option<&str>) -> Collector {
 
 #[test]
 fn a_run_that_stayed_on_the_host_ends_silently_however_long_and_whatever_it_ran() {
-    assert_eq!(finished(Duration::ZERO, &[], &[]), None);
+    assert_eq!(finished(Duration::ZERO, &[], &[], false), None);
     assert_eq!(
         finished(
             Duration::from_secs(3600),
             &["sshd -T".to_owned(), "id".to_owned()],
-            &[]
+            &[],
+            false
         ),
         None
     );
@@ -35,9 +36,18 @@ fn a_run_that_stayed_on_the_host_ends_silently_however_long_and_whatever_it_ran(
 #[test]
 fn a_run_that_reached_the_network_always_names_its_targets() {
     assert_eq!(
-        finished(Duration::ZERO, &[], &["kiota.ch:443".to_owned()]).as_deref(),
+        finished(Duration::ZERO, &[], &["kiota.ch:443".to_owned()], false).as_deref(),
         Some("Asked the network about kiota.ch:443.")
     );
+}
+
+#[test]
+fn quiet_suppresses_the_network_line() {
+    assert_eq!(
+        finished(Duration::ZERO, &[], &["kiota.ch:443".to_owned()], true),
+        None
+    );
+    assert_eq!(finished(Duration::ZERO, &[], &[], true), None);
 }
 
 #[test]
