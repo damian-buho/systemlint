@@ -1178,10 +1178,10 @@ struct Ask {
 }
 
 /// Whether the user typed y or yes after `question` on stderr.
-fn confirmed(question: &str) -> bool {
+fn confirmed(question: &str, input: &mut impl std::io::BufRead) -> bool {
     eprint!("{question} [y/N] ");
     let mut answer = String::new();
-    let read = std::io::stdin().read_line(&mut answer);
+    let read = input.read_line(&mut answer);
     log::debug!("confirmation answered {answer:?} ({read:?})");
     matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
@@ -1259,7 +1259,10 @@ fn fix(config: &Config, root: Option<&Path>, selection: &Selection, ask: Ask, qu
                 );
                 return Err(2);
             }
-            if !confirmed(&format!("Make {}?", plural(changes.len(), "change"))) {
+            if !confirmed(
+                &format!("Make {}?", plural(changes.len(), "change")),
+                &mut std::io::stdin().lock(),
+            ) {
                 eprintln!("Nothing changed.");
                 return Err(EXIT_FAIL);
             }
@@ -1424,4 +1427,61 @@ fn plugin_list(config: &Config, json: bool, output: Option<&Path>, quiet: bool) 
         eprintln!("{problem}");
     }
     if problems.is_empty() { 0 } else { EXIT_PLUGIN }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exe_is_the_running_binary() {
+        assert!(exe().is_absolute(), "{:?}", exe());
+        assert!(exe().exists(), "{:?}", exe());
+    }
+
+    #[test]
+    fn today_is_the_date_of_the_clock() {
+        assert_eq!(
+            today(SystemTime::UNIX_EPOCH + Duration::from_secs(1_794_398_400)),
+            "2026-11-11"
+        );
+    }
+
+    #[test]
+    fn left_out_counts_every_ruleset_and_is_none_at_zero() {
+        let counts = std::collections::BTreeMap::from([
+            ("a".to_owned(), 2),
+            ("b".to_owned(), 3),
+            ("c".to_owned(), 0),
+        ]);
+        assert_eq!(left_out(&counts), Some(5));
+        assert_eq!(left_out(&std::collections::BTreeMap::new()), None);
+        assert_eq!(
+            left_out(&std::collections::BTreeMap::from([("a".to_owned(), 0)])),
+            None
+        );
+    }
+
+    #[test]
+    fn errors_lists_each_failed_collector_host_first_then_each_container() {
+        let doc = serde_json::json!({
+            "collectors": {"ok": {"status": "ok"}, "bad": {"status": "error", "reason": "x"}},
+            "targets": {"c1": {"collectors": {"worse": {"status": "error", "reason": "y"}}}}
+        });
+        let found: Vec<(Option<&str>, &str)> = errors(&doc)
+            .into_iter()
+            .map(|(target, id, _)| (target, id))
+            .collect();
+        assert_eq!(found, [(None, "bad"), (Some("c1"), "worse")]);
+    }
+
+    #[test]
+    fn confirmed_takes_y_or_yes_whatever_the_case() {
+        for answer in ["y\n", "Y\n", "yes\n", " YES \n"] {
+            assert!(confirmed("q", &mut answer.as_bytes()), "{answer:?}");
+        }
+        for answer in ["", "\n", "n\n", "no\n", "yep\n"] {
+            assert!(!confirmed("q", &mut answer.as_bytes()), "{answer:?}");
+        }
+    }
 }

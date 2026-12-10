@@ -92,11 +92,15 @@ impl HashKey {
     pub fn random() -> Result<Self, String> {
         let mut key: Vec<u8> = Vec::with_capacity(32);
         while key.len() < 32 {
+            let drawn = key.len();
             rustix::rand::getrandom(
                 rustix::buffer::spare_capacity(&mut key),
                 rustix::rand::GetRandomFlags::empty(),
             )
             .map_err(|e| format!("can’t draw a random hash key: {e}"))?;
+            if key.len() == drawn {
+                return Err("can’t draw a random hash key: the kernel gave none".to_owned());
+            }
         }
         key.truncate(32);
         Ok(Self {

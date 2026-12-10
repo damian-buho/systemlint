@@ -506,6 +506,10 @@ fn a_save_says_what_it_wrote_and_how_to_lint_it_unless_quiet() {
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.contains(&format!("Saved facts from 0 collectors (0 errors) to {save}. Check them with: systemlint check {save}")), "{stderr}");
+    assert!(
+        stderr.contains("No collectors found. Searched: "),
+        "{stderr}"
+    );
     let (_, quiet) = run(
         &dir,
         "",
@@ -519,6 +523,7 @@ fn a_save_says_what_it_wrote_and_how_to_lint_it_unless_quiet() {
         ],
     );
     assert!(!quiet.contains("Saved"), "{quiet}");
+    assert!(!quiet.contains("No collectors found"), "{quiet}");
 }
 
 #[test]
@@ -1112,4 +1117,85 @@ fn a_container_pattern_from_the_flag_or_the_config_turns_containers_on() {
     assert!(flag.contains("Containers not checked"), "{flag}");
     assert!(config.contains("Containers not checked"), "{config}");
     assert!(!none.contains("Containers not checked"), "{none}");
+}
+
+#[test]
+fn a_failed_collector_fails_facts() {
+    let dir = base("facts-failed");
+    let root = dir.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let config = "collect:\n  collectors:\n    - {id: broken, parse: {plugin: definitely-missing, op: parse}, into: broken}\n";
+    let (code, stderr) = run(
+        &dir,
+        config,
+        &["--quiet", "facts", "--root", root.to_str().unwrap()],
+    );
+    assert_eq!(code, 1, "{stderr}");
+}
+
+#[test]
+fn plugin_list_names_nothing_found_only_when_nothing_was_refused_and_not_quiet() {
+    let dir = base("plugin-list");
+    let (code, stderr) = run(&dir, "", &["plugin", "list"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("No plugins found. Searched: "), "{stderr}");
+    let (_, quiet) = run(&dir, "", &["--quiet", "plugin", "list"]);
+    assert!(!quiet.contains("No plugins found"), "{quiet}");
+    let refused = dir.join("plugins");
+    std::fs::create_dir(&refused).unwrap();
+    std::fs::set_permissions(&refused, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let config = format!("plugins: {{directories: [{}]}}\n", refused.display());
+    let (code, stderr) = run(&dir, &config, &["plugin", "list"]);
+    assert_eq!(code, 4, "{stderr}");
+    assert!(stderr.contains("refused"), "{stderr}");
+    assert!(!stderr.contains("No plugins found"), "{stderr}");
+}
+
+#[test]
+fn rules_markdown_writes_a_page_per_rule_under_output() {
+    let dir = base("rules-pages");
+    let pages = dir.join("book");
+    let (code, stderr) = run(
+        &dir,
+        "",
+        &[
+            "rules",
+            "--format",
+            "markdown",
+            "--output",
+            pages.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        std::fs::read_dir(&pages).unwrap().next().is_some(),
+        "pages written under {}",
+        pages.display()
+    );
+    let (code, stderr) = run(
+        &dir,
+        "",
+        &["rules", "--format", "markdown", "--output", "-"],
+    );
+    assert_eq!(code, 2, "{stderr}");
+}
+
+#[test]
+fn a_network_target_is_named_unless_quiet() {
+    let dir = base("network-line");
+    let collectors = dir.join("collectors");
+    std::fs::create_dir(&collectors).unwrap();
+    std::fs::write(
+        collectors.join("net.yaml"),
+        "id: net\nnetwork: true\nread: {addr: [\"127.0.0.1:1\"]}\nparse: {plugin: formats, op: probes}\ninto: probes.net\n",
+    )
+    .unwrap();
+    let config = format!("collect: {{directories: [{}]}}\n", collectors.display());
+    let (_, stderr) = run(&dir, &config, &["--network", "facts"]);
+    assert!(
+        stderr.contains("Asked the network about 127.0.0.1:1."),
+        "{stderr}"
+    );
+    let (_, quiet) = run(&dir, &config, &["--quiet", "--network", "facts"]);
+    assert!(!quiet.contains("Asked the network"), "{quiet}");
 }

@@ -9,11 +9,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use systemlint::collect::{
-    HashKey, Named, Options, REDACTED, SCHEMA, base64, collect, collect_reporting, epoch, inputs,
-    read_partial, rfc3339,
+    HashKey, Named, Options, REDACTED, SCHEMA, Target, base64, collect, collect_reporting, epoch,
+    inputs, read_partial, rfc3339,
 };
 use systemlint::collector::Collector;
 use systemlint::discovery::Plugin;
+use systemlint::runner::{Inside, MAX_CHILDREN, OUTPUT_CAP};
 use systemlint::source::Root;
 
 // Each fake plugin, one per test since its request file is shared: name, ops JSON, and the shell that answers a request after saving it.
@@ -211,6 +212,76 @@ const PLUGINS: &[(&str, &str, &str)] = &[
         "splitter",
         r#"[{"op":"parse"}]"#,
         r#"printf '%s\n' '{"facts":{"secret":"s","kept":1},"redact":["/secret"]}'"#,
+    ),
+    (
+        "empty-hash",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"x":""},"hash":["/x"]}'"#,
+    ),
+    (
+        "unsafe-keys",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":1,"a b":2,"a,b":3,"a=b":4}}'"#,
+    ),
+    (
+        "split-hash",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"v":"secret"},"hash":["/v"]}'"#,
+    ),
+    (
+        "wait-a",
+        r#"[{"op":"parse"}]"#,
+        r#"d=$(dirname "$0"); touch "$d/wait-a.here"; i=0; while [ ! -e "$d/wait-b.here" ] && [ "$i" -lt 100 ]; do sleep 0.01; i=$((i+1)); done; if [ -e "$d/wait-b.here" ]; then printf '%s\n' '{"facts":{"met":true}}'; else printf '%s\n' '{"facts":{"met":false}}'; fi"#,
+    ),
+    (
+        "wait-b",
+        r#"[{"op":"parse"}]"#,
+        r#"d=$(dirname "$0"); touch "$d/wait-b.here"; printf '%s\n' '{"facts":{"met":true}}'"#,
+    ),
+    (
+        "unset",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "unsafe-run",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "preferred",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "keeper-log",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "stat-partial",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "stat-whole",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "statfs-partial",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "statfs-absent",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
+        "image-cap",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
     ),
 ];
 
@@ -743,7 +814,8 @@ fn a_collector_needing_a_skipped_collectors_fact_is_skipped_too() {
         collector("id: derive\nparse: {plugin: derive, op: codename}\ninto: apt.codename\n");
     let base =
         collector("id: base\nlive: true\nparse: {plugin: base, op: release}\ninto: os.release\n");
-    let doc = collect(&[derive, base], &plugins(), &options(false));
+    let other = collector("id: other\nparse: {plugin: same-a, op: parse}\ninto: x.other\n");
+    let doc = collect(&[other, derive, base], &plugins(), &options(false));
     let outcome = &doc["collectors"]["derive"];
     assert_eq!(outcome["status"], "skipped", "{doc}");
     assert!(
@@ -833,7 +905,8 @@ fn needs_order_the_run_and_carry_the_facts() {
         "{lonely}"
     );
     let failing = collector("id: base\nparse: {plugin: broken, op: parse}\ninto: os.release\n");
-    let doc = collect(&[derive, failing], &plugins(), &options(false));
+    let other = collector("id: other\nparse: {plugin: same-a, op: parse}\ninto: x.other\n");
+    let doc = collect(&[other, derive, failing], &plugins(), &options(false));
     assert!(
         doc["collectors"]["derive"]["reason"]
             .as_str()
@@ -988,6 +1061,11 @@ fn rfc3339_edges() {
     assert_eq!(at(1_709_251_200), "2024-03-01T00:00:00Z");
     assert_eq!(at(4_102_444_800), "2100-01-01T00:00:00Z");
     assert_eq!(
+        at(4_107_542_400),
+        "2100-03-01T00:00:00Z",
+        "the era’s century and leap terms meet a year boundary"
+    );
+    assert_eq!(
         rfc3339(UNIX_EPOCH - Duration::from_secs(1)),
         "1970-01-01T00:00:00Z"
     );
@@ -1008,6 +1086,8 @@ fn epoch_reads_back_what_rfc3339_writes_and_refuses_anything_else() {
         "2026-13-01T00:00:00Z",
         "2026-11-15T24:00:00Z",
         "2026-11-15 10:00:00Z",
+        "2026/11/15T10:00:00Z",
+        "2026-11-15T10-00:00Z",
         "2026-1x-15T10:00:00Z",
     ] {
         assert_eq!(epoch(bad), None, "{bad}");
@@ -1105,6 +1185,7 @@ fn a_live_collector_is_skipped_under_root() {
     );
     let doc = collect(std::slice::from_ref(&c), &plugins(), &options(false));
     assert_eq!(doc["collectors"]["proc"]["status"], "skipped");
+    assert_eq!(doc["collectors"]["proc"]["needs"], "live", "{doc}");
     assert!(
         doc["collectors"]["proc"]["reason"]
             .as_str()
@@ -1343,4 +1424,327 @@ fn a_containers_collector_runs_only_when_asked() {
     };
     let on = collect(&[collector(yaml)], &plugins(), &asked);
     assert_eq!(on["collectors"]["optin"]["status"], "ok", "{on}");
+}
+
+#[test]
+fn default_jobs_is_the_usable_cpus_capped_at_the_child_limit() {
+    let expected = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_CHILDREN);
+    assert_eq!(systemlint::collect::default_jobs(), expected);
+}
+
+#[test]
+fn hash_key_debug_names_whether_it_is_configured_and_its_short_id() {
+    let key = HashKey::configured("k");
+    assert_eq!(
+        format!("{key:?}"),
+        format!("HashKey(configured, {})", key.id())
+    );
+    let random = HashKey::random().unwrap();
+    assert_eq!(
+        format!("{random:?}"),
+        format!("HashKey(random, {})", random.id())
+    );
+}
+
+fn target_options(live: bool) -> Options {
+    Options {
+        target: Some(Target {
+            inside: Inside {
+                pid: 1,
+                namespaces: 0,
+                bounding: 0,
+                apparmor: None,
+                seccomp: false,
+                helper: PathBuf::from("/bin/true"),
+            },
+            subject: json!({"kind": "container", "name": "c1"}),
+        }),
+        ..options(live)
+    }
+}
+
+#[test]
+fn a_host_or_containers_collector_reads_as_hosted_on_a_container_target() {
+    let host = collector(
+        "id: host\nhost: true\nread:\n  files: [/etc/os-release]\nparse: {plugin: dump, op: parse}\ninto: host\n",
+    );
+    let doc = collect(&[host], &plugins(), &target_options(false));
+    assert_eq!(doc["collectors"]["host"]["status"], "skipped", "{doc}");
+    assert_eq!(doc["collectors"]["host"]["host"], true, "{doc}");
+    let optin = collector(
+        "id: optin\ncontainers: true\nread:\n  files: [/etc/os-release]\nparse: {plugin: optin, op: parse}\ninto: optin\n",
+    );
+    let doc = collect(&[optin], &plugins(), &target_options(false));
+    assert_eq!(doc["collectors"]["optin"]["status"], "skipped", "{doc}");
+    assert_eq!(doc["collectors"]["optin"]["host"], true, "{doc}");
+    assert!(doc["collectors"]["optin"].get("opt-in").is_none(), "{doc}");
+}
+
+#[test]
+fn a_hosted_collector_keeps_its_host_flag_and_not_a_privilege_need() {
+    let c = collector(
+        "id: proc\nlive: true\nhost: true\nread:\n  files: [/etc/os-release]\nparse: {plugin: live, op: parse}\ninto: proc\n",
+    );
+    let doc = collect(&[c], &plugins(), &target_options(false));
+    assert_eq!(doc["collectors"]["proc"]["host"], true, "{doc}");
+    assert!(doc["collectors"]["proc"].get("needs").is_none(), "{doc}");
+}
+
+#[test]
+fn one_job_runs_one_collector_at_a_time() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("collect");
+    plugins();
+    for marker in ["wait-a.here", "wait-b.here"] {
+        let _ = std::fs::remove_file(dir.join(marker));
+    }
+    let wait = |me: &str| {
+        collector(&format!(
+            "id: wait-{me}\nparse: {{plugin: wait-{me}, op: parse}}\ninto: wait.{me}\n"
+        ))
+    };
+    let doc = collect(
+        &[wait("a"), wait("b")],
+        &plugins(),
+        &Options {
+            jobs: 1,
+            network: None,
+            containers: false,
+            target: None,
+            ..options(false)
+        },
+    );
+    assert_eq!(
+        (&doc["wait"]["a"]["met"], &doc["wait"]["b"]["met"]),
+        (&Value::Bool(false), &Value::Bool(true)),
+        "wait-b starts only after wait-a finished: {doc}"
+    );
+}
+
+#[test]
+fn a_root_run_marks_an_unset_default_key_unset_but_a_live_run_does_not() {
+    let c = collector(
+        "id: sysctl\nread:\n  files: [/etc/os-release]\n  exec: [/bin/true]\n  prefer: exec\n  unset-is-default: true\nparse: {plugin: unset, op: parse}\ninto: sysctl\n",
+    );
+    let rooted = collect(std::slice::from_ref(&c), &plugins(), &options(false));
+    assert_eq!(rooted["collectors"]["sysctl"]["status"], "ok", "{rooted}");
+    assert!(
+        rooted["collectors"]["sysctl"]["unset"].is_string(),
+        "{rooted}"
+    );
+    let live = collect(&[c], &plugins(), &options(true));
+    assert_eq!(live["collectors"]["sysctl"]["status"], "ok", "{live}");
+    assert!(
+        live["collectors"]["sysctl"].get("unset").is_none(),
+        "{live}"
+    );
+}
+
+#[test]
+fn a_zero_hashed_count_stays_out_of_the_outcome() {
+    let c = collector("id: empty\nparse: {plugin: empty-hash, op: parse}\ninto: e\n");
+    let doc = collect(&[c], &plugins(), &options(false));
+    assert_eq!(doc["collectors"]["empty"]["status"], "ok", "{doc}");
+    assert!(doc["collectors"]["empty"].get("hashed").is_none(), "{doc}");
+    assert_eq!(doc["e"]["x"], "");
+}
+
+#[test]
+fn an_exec_from_key_that_is_no_safe_argument_is_left_out() {
+    let keys = collector("id: keys\nparse: {plugin: unsafe-keys, op: parse}\ninto: unsafe.keys\n");
+    let run = collector(
+        "id: run\nread:\n  exec-from:\n    each: unsafe.keys\n    argv: [/bin/echo, 'k={key}']\nparse: {plugin: unsafe-run, op: parse}\ninto: ran\n",
+    );
+    let doc = collect(&[run, keys], &plugins(), &options(true));
+    assert_eq!(doc["collectors"]["run"]["status"], "ok", "{doc}");
+    let mut ran: Vec<String> = request("unsafe-run")["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["stdout"].as_str().unwrap().to_owned())
+        .collect();
+    ran.sort();
+    assert_eq!(
+        ran,
+        ["k=ok\n"],
+        "a key holding a blank, comma or equals is left out"
+    );
+}
+
+#[test]
+fn a_numeric_segment_indexes_a_list_and_a_word_does_not() {
+    let indexed = collector(
+        "id: indexed\nread:\n  stat-from: ['listed.path.1', 'listed.path.bogus']\nparse: {plugin: indexed, op: parse}\ninto: indexed\n",
+    );
+    let lister = collector("id: lister\nparse: {plugin: lister, op: parse}\ninto: listed\n");
+    let doc = collect(&[indexed, lister], &plugins(), &options(false));
+    assert_eq!(doc["collectors"]["indexed"]["status"], "ok", "{doc}");
+    let paths: Vec<String> = request("indexed")["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/etc/apt"],
+        "index 1 is /etc/apt, a word names nothing"
+    );
+}
+
+#[test]
+fn split_hashes_sum_across_every_key() {
+    let users = collector("id: users\nparse: {plugin: users, op: parse}\ninto: accounts.passwd\n");
+    let split = collector(
+        "id: split\nread:\n  exec-from:\n    each: accounts.passwd\n    keep: {anyOf: [{properties: {uid: {const: 0}}}, {properties: {shell: {not: {pattern: /nologin$}}}}]}\n    argv: [/bin/echo, 'user={key}']\n    split: true\nparse: {plugin: split-hash, op: parse}\ninto: per.account\n",
+    );
+    let doc = collect(&[split, users], &plugins(), &options(true));
+    assert_eq!(doc["collectors"]["split"]["status"], "ok", "{doc}");
+    assert_eq!(
+        doc["collectors"]["split"]["hashed"], 2,
+        "one hash for each of two keys: {doc}"
+    );
+}
+
+#[test]
+fn an_image_config_is_read_up_to_the_output_cap() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("image-cap");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exact = dir.join("exact.json");
+    std::fs::write(&exact, vec![b'x'; OUTPUT_CAP as usize]).unwrap();
+    let over = dir.join("over.json");
+    std::fs::write(&over, vec![b'x'; OUTPUT_CAP as usize + 1]).unwrap();
+    let c = collector(
+        "id: image\nread:\n  image-config: true\nparse: {plugin: image-cap, op: parse}\ninto: image\n",
+    );
+    let with = |path: PathBuf| Options {
+        image_config: Some(path),
+        ..options(false)
+    };
+    let read = collect(std::slice::from_ref(&c), &plugins(), &with(exact));
+    assert_eq!(read["collectors"]["image"]["status"], "ok", "{read}");
+    let refused = collect(&[c], &plugins(), &with(over));
+    assert_eq!(
+        refused["collectors"]["image"]["status"], "error",
+        "{refused}"
+    );
+    assert!(
+        refused["collectors"]["image"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("larger than"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn stat_keep_logs_how_many_stats_it_kept() {
+    systemlint::trail::install(false, systemlint::trail::LogFormat::Text);
+    let keeper = collector(
+        "id: keeper\nread:\n  files: [/etc/os-release]\n  stat: [/etc/os-release, /usr]\n  stat-keep: {properties: {kind: {const: directory}}}\nparse: {plugin: keeper-log, op: parse}\ninto: kept\n",
+    );
+    collect(&[keeper], &plugins(), &options(false));
+    let kept = systemlint::trail::take("collector keeper");
+    assert!(
+        kept.iter()
+            .any(|l| l == "collector keeper: read.stat-keep kept 1 of 2 stats"),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn prefer_exec_logs_an_absent_command_as_answered_by_the_files() {
+    systemlint::trail::install(false, systemlint::trail::LogFormat::Text);
+    let absent = collector(
+        "id: absent-cmd\nread: {files: [/etc/os-release], exec: [/nonexistent/systemlint-test], prefer: exec}\nparse: {plugin: preferred, op: parse}\ninto: absent\n",
+    );
+    collect(std::slice::from_ref(&absent), &plugins(), &options(true));
+    let kept = systemlint::trail::take("collector absent-cmd");
+    assert!(
+        kept.iter()
+            .any(|l| l.contains("/nonexistent/systemlint-test is absent, the files answer")),
+        "{kept:?}"
+    );
+    let failed = collector(
+        "id: failed-cmd\nread: {files: [/etc/os-release], exec: [/bin/false], prefer: exec}\nparse: {plugin: preferred, op: parse}\ninto: failed\n",
+    );
+    collect(&[failed], &plugins(), &options(true));
+    let kept = systemlint::trail::take("collector failed-cmd");
+    assert!(
+        kept.iter()
+            .any(|l| l.contains("/bin/false exited 1, the files answer")),
+        "a command that ran and failed is named with its exit: {kept:?}"
+    );
+    let succeeded = collector(
+        "id: ok-cmd\nread: {files: [/etc/os-release], exec: [/bin/true], prefer: exec}\nparse: {plugin: preferred, op: parse}\ninto: succeeded\n",
+    );
+    collect(&[succeeded], &plugins(), &options(true));
+    let kept = systemlint::trail::take("collector ok-cmd");
+    assert!(
+        !kept.iter().any(|l| l.contains("/bin/true exited")),
+        "a command that exited 0 is no warning: {kept:?}"
+    );
+}
+
+#[test]
+fn a_partial_collector_refuses_an_unreadable_stat_and_statfs() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("partial-stat");
+    std::fs::create_dir_all(dir.join("refused")).unwrap();
+    std::fs::set_permissions(dir.join("refused"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(dir.join("refused").join(name), "x").unwrap();
+    }
+    std::fs::set_permissions(dir.join("refused"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let options = Options {
+        root: Root::open(&dir).unwrap(),
+        ..options(false)
+    };
+    let partial = collector(
+        "id: dump\nread:\n  stat: [/absent, /refused/a]\n  statfs: [/refused/b]\npartial: true\nparse: {plugin: stat-partial, op: parse}\ninto: dump\n",
+    );
+    let (_, unreadable) = read_partial(&partial, &options, &Named::default()).unwrap();
+    assert_eq!(
+        unreadable.into_iter().collect::<Vec<_>>(),
+        [
+            ("/refused/a".to_owned(), "permission denied".to_owned()),
+            ("/refused/b".to_owned(), "permission denied".to_owned()),
+        ]
+    );
+    let whole = collector(
+        "id: whole\nread:\n  statfs: [/refused/b]\nparse: {plugin: stat-whole, op: parse}\ninto: whole\n",
+    );
+    let (_, unreadable) = read_partial(&whole, &options, &Named::default()).unwrap();
+    assert!(
+        unreadable.is_empty(),
+        "a statfs the whole collector may not read is left out, not refused: {unreadable:?}"
+    );
+}
+
+#[test]
+fn a_partial_collector_fails_on_a_statfs_it_cannot_follow() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("partial-loop");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("loop");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink("loop", &link).unwrap();
+    let options = Options {
+        root: Root::open(&dir).unwrap(),
+        ..options(false)
+    };
+    let c = collector(
+        "id: dump\nread:\n  statfs: [/loop]\npartial: true\nparse: {plugin: statfs-partial, op: parse}\ninto: dump\n",
+    );
+    let error = read_partial(&c, &options, &Named::default()).unwrap_err();
+    assert!(format!("{error:?}").contains("/loop"), "{error:?}");
+    let absent = collector(
+        "id: absent\nread:\n  statfs: [/absent]\nparse: {plugin: statfs-absent, op: parse}\ninto: absent\n",
+    );
+    assert!(
+        read_partial(&absent, &options, &Named::default()).is_ok(),
+        "a statfs of a path that is not there is skipped"
+    );
 }
