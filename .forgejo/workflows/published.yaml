@@ -917,14 +917,6 @@ jobs:
           version: ${{ env.M6E_TAG }}
           run: auto-cargo-nextest
           mounts: /app/data/ci-cache/cargo-build:/app/.cache/.cargo-build:rw /app/data/ci-cache/cargo-git:/app/.cargo/git:rw /app/data/ci-cache/cargo-registry:/app/.cargo/registry:rw
-      - name: cargo-tarpaulin
-        if: vars.CI_SKIP_SOURCE_IS_TESTED != 'true' && vars.CI_SKIP_CARGO_TARPAULIN != 'true'
-        uses: projectfile/actions/run-tool@5ebde8f75c211a8847388e668bc47b0b34a26ac6 # v1
-        with:
-          image: ${{ vars.D9T_RUST_TOOLS_IMAGE || format('{0}/d9t/rust-tools', vars.SOURCE_DOCKER_REGISTRY || 'kiota.ch') }}
-          version: ${{ env.M6E_TAG }}
-          run: cargo tarpaulin --engine llvm
-          mounts: /app/data/ci-cache/cargo-build:/app/.cache/.cargo-build:rw /app/data/ci-cache/cargo-git:/app/.cargo/git:rw /app/data/ci-cache/cargo-registry:/app/.cargo/registry:rw
   source-passes-lint:
     runs-on: docker
     needs: ["release-tag", "runner-is-ready", "signing-is-ready"]
