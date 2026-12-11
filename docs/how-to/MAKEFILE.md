@@ -1219,6 +1219,12 @@ Regenerate docs/how-to/MAKEFILE.md from the #@ help annotations
 
 Update the .makefile/ submodules, then regenerate docs/how-to/MAKEFILE.md
 
+### `m6e-update-and-commit`
+
+Update and commit the .makefile/ submodules in one step
+
+> *Internal target*
+
 ### `pf-bridge-list`
 
 List available projectfile bridges
@@ -1300,14 +1306,6 @@ Build the host-native archive, unpack it into ~/.systemlint and link systemlint 
 `.scripts/install-binary.sh`
 
 > Image: host runner
-
-## Meta
-
-### `m6e-update-and-commit`
-
-Update and commit the .makefile/ submodules in one step
-
-> *Internal target*
 
 ## Release
 
