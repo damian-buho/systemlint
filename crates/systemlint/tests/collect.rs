@@ -143,6 +143,11 @@ const PLUGINS: &[(&str, &str, &str)] = &[
         r#"printf '%s\n' '{"facts":{"a.service":{"files":["/etc/os-release","/etc/*","relative","/etc/absent"]},"b.service":{"files":"/etc/os-release"},"path":["/usr","/etc/apt"]}}'"#,
     ),
     (
+        "indexed",
+        r#"[{"op":"parse"}]"#,
+        r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
+    ),
+    (
         "reader",
         r#"[{"op":"parse"}]"#,
         r#"printf '%s\n' '{"facts":{"ok":true}}'"#,
@@ -1682,7 +1687,7 @@ fn prefer_exec_logs_an_absent_command_as_answered_by_the_files() {
     collect(&[succeeded], &plugins(), &options(true));
     let kept = systemlint::trail::take("collector ok-cmd");
     assert!(
-        !kept.iter().any(|l| l.contains("/bin/true exited")),
+        !kept.iter().any(|l| l.contains("the files answer")),
         "a command that exited 0 is no warning: {kept:?}"
     );
 }

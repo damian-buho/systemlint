@@ -563,14 +563,20 @@ pub fn named(
             let (pattern, suffix) = template(entry);
             let mut paths = Vec::new();
             let literal = prefix(pattern);
-            let Some(start) = lookup(facts, &literal) else {
+            let segments: Vec<&str> = pattern.split('.').collect();
+            let mut at = 1;
+            let Some(first) = facts.get(segments[0]) else {
                 return Err(missing(collector, &literal, collectors, outcomes));
             };
-            let rest: Vec<&str> = pattern
-                .split('.')
-                .skip(literal.split('.').count())
-                .collect();
-            strings(start, &rest, accept, &mut paths);
+            let mut start = first;
+            while at < segments.len() && segments[at] != "*" && !start.is_array() {
+                match start.get(segments[at]) {
+                    Some(value) => start = value,
+                    None => return Err(missing(collector, &literal, collectors, outcomes)),
+                }
+                at += 1;
+            }
+            strings(start, &segments[at..], accept, &mut paths);
             log::debug!(
                 "collector {}: {entry} names {} accepted values",
                 collector.id,
