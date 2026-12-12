@@ -201,11 +201,13 @@ fn write_replaces_a_file_atomically_with_its_mode() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("systemlint.prom");
     std::fs::write(&path, "old").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
     systemlint::document::write(&path, "new\n", 0o644).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
     assert_eq!(
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
-        0o644 & !umask()
+        0o640,
+        "a replaced file keeps its own mode"
     );
     assert_eq!(
         std::fs::read_dir(&dir).unwrap().count(),
