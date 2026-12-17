@@ -591,6 +591,8 @@ was and is named in a diagnostic.
 | `unit` | `bytes`: `<integer> <unit>` into bytes, units `B`, `K`, `M`, `G`, `T` with or without `B` or `iB`, all binary, as the kernel prints `kB` for 1024; a number stays as it is |
 | `ranges` | the separator between `a-b` or `a` items: a value into `[{from, to}]`, empty for an empty text, a range running backwards a diagnostic |
 | `index` | a field name: the list at `at` into a map keyed by each item’s string or number there, so `read.exec-from` and a rule’s `*` can bind it; an item without it, or repeating an earlier item’s, is dropped and named in a diagnostic |
+| `only` | dotted paths to keep, `*` a whole segment: every other key is dropped, so a config’s registry token never reaches the facts; the maps above a kept value stay, and a path nothing holds keeps nothing |
+| `age` | `seconds`: each duration (ISO 8601 or words such as `7 days`) or timestamp or date into the seconds it lies before the run’s clock, a date read as the midnight after it as uv reads it; a value that is none stays as it is with a diagnostic |
 
 The kernel’s memory counters in bytes:
 

@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+description: install cooldowns and install-script gating of npm, pnpm and uv, per user config
+topic: Packages and updates
+tags: [default]
+vars:
+  days: {default: 7, minimum: 1, maximum: 365}
+rules:
+  packages/npm-release-age:
+    title: npm installs packages with no release cooldown
+    fact: packages.config.npm.*
+    expect:
+      required: [""]
+      properties:
+        "":
+          required: [min-release-age]
+          properties:
+            min-release-age:
+              minItems: 1
+              items: {x-cel: 'self.matches("^[0-9]+([.][0-9]+)?$") && double(self) >= double(vars.days)'}
+    severity: warning
+    score: 5.0
+    message: "{subject} sets no “min-release-age” of ${days} days or more, so a compromised release installs the moment it is published"
+    rationale: a malicious release is usually pulled within days, so installing it at once runs whatever its author shipped, as the user who installed it
+    fix:
+      - 'Add this line to the file:'
+      - lines: ["min-release-age=${days}"]
+    docs: https://docs.npmjs.com/cli/v11/using-npm/config/#min-release-age
+    tags: [packages]
+  packages/npm-scripts:
+    title: npm runs install scripts without a reviewed allow-list
+    fact: packages.config.npm.*
+    expect:
+      required: [""]
+      properties:
+        "":
+          anyOf:
+            - required: [ignore-scripts]
+              properties:
+                ignore-scripts: {contains: {const: "true"}}
+            - required: [strict-allow-scripts]
+              properties:
+                strict-allow-scripts: {contains: {const: "true"}}
+                dangerously-allow-all-scripts: {not: {contains: {const: "true"}}}
+    severity: warning
+    score: 5.5
+    message: "{subject} neither ignores install scripts nor fails on unreviewed ones, so a dependency’s postinstall runs as its owner"
+    rationale: a package’s install script runs arbitrary commands as the user installing it, before anyone reviews what it does
+    fix:
+      - 'Add this line to the file to run no install script at all:'
+      - lines: ["ignore-scripts=true"]
+      - 'Or keep the ones you need and fail on unreviewed ones:'
+      - lines: ["strict-allow-scripts=true"]
+    docs: https://docs.npmjs.com/cli/v11/using-npm/config/#ignore-scripts
+    tags: [packages]
+  packages/pnpm-release-age:
+    title: pnpm installs packages with no release cooldown
+    fact: packages.config.pnpm.*
+    expect:
+      required: [""]
+      properties:
+        "":
+          anyOf:
+            - required: [minimum-release-age]
+              properties:
+                minimum-release-age:
+                  minItems: 1
+                  items: {x-cel: 'self.matches("^[0-9]+$") && double(self) >= double(vars.days) * 1440.0'}
+            - required: [minimumReleaseAge]
+              properties:
+                minimumReleaseAge:
+                  minItems: 1
+                  items: {x-cel: 'self.matches("^[0-9]+$") && double(self) >= double(vars.days) * 1440.0'}
+    severity: warning
+    score: 5.0
+    message: "{subject} sets no “minimum-release-age” of ${days} days or more, so a compromised release installs the moment it is published"
+    rationale: a malicious release is usually pulled within days, so installing it at once runs whatever its author shipped, as the user who installed it
+    fix:
+      - 'Add this line to the file, in minutes:'
+      - lines: ["minimum-release-age=10080"]
+    docs: https://pnpm.io/settings#minimumreleaseage
+    tags: [packages]
+  packages/uv-release-age:
+    title: uv installs packages with no release cooldown
+    fact: packages.config.uv.*
+    expect:
+      required: [exclude-newer]
+      properties:
+        exclude-newer:
+          type: integer
+          x-cel: 'double(self) >= double(vars.days) * 86400.0'
+    severity: warning
+    score: 5.0
+    message: "{subject} sets no “exclude-newer” at least ${days} days back, so a compromised release installs the moment it is published"
+    rationale: a malicious release is usually pulled within days, so installing it at once runs whatever its author shipped, as the user who installed it
+    fix:
+      - 'Add this line to the file:'
+      - lines: ["exclude-newer = \"${days} days\""]
+    docs: https://docs.astral.sh/uv/reference/settings/#exclude-newer
+    tags: [packages]
+  packages/uv-project-release-age:
+    title: uv installs a project’s packages with no release cooldown
+    fact: packages.project.uv.*
+    when: {packages.project.uv.*: {minProperties: 1}}
+    expect:
+      required: [tool]
+      properties:
+        tool:
+          required: [uv]
+          properties:
+            uv:
+              required: [exclude-newer]
+              properties:
+                exclude-newer:
+                  type: integer
+                  x-cel: 'double(self) >= double(vars.days) * 86400.0'
+    severity: warning
+    score: 5.0
+    message: "{subject} sets no “tool.uv.exclude-newer” at least ${days} days back, so a compromised release installs the moment it is published"
+    rationale: a malicious release is usually pulled within days, so installing it at once runs whatever its author shipped, as the user who installed it
+    fix:
+      - 'Add these lines to the file:'
+      - lines: ["[tool.uv]", "exclude-newer = \"${days} days\""]
+    docs: https://docs.astral.sh/uv/reference/settings/#exclude-newer
+    tags: [packages]

@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+id: uv-project
+read:
+  files-from: ['{accounts.passwd.*.home}/pyproject.toml']
+parse:
+  - {plugin: formats, op: toml}
+  - {only: [tool.uv.exclude-newer], at: '*'}
+  - {age: seconds, at: '*'}
+into: packages.project.uv
+privileged: true

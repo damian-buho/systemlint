@@ -820,7 +820,7 @@ fn call(
             )
             .into());
         }
-        crate::steps::tree(&collector.parse.tree, &mut value, &mut diagnostics);
+        crate::steps::tree(&collector.parse.tree, &mut value, &mut diagnostics, now);
     }
     let mut marked = reply.hash;
     if collector.secret {

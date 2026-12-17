@@ -48,8 +48,9 @@ fn section(content: &str, header: &str) -> String {
     kept
 }
 
-/// `facts` through `steps`, in order, each problem a diagnostic naming its fact path.
-pub fn tree(steps: &[Tree], facts: &mut Value, diagnostics: &mut Vec<Diagnostic>) {
+/// `facts` through `steps`, in order, each problem a diagnostic naming its fact path; `now` is the run’s clock, RFC 3339, for `age`.
+pub fn tree(steps: &[Tree], facts: &mut Value, diagnostics: &mut Vec<Diagnostic>, now: &str) {
+    let now = crate::collect::epoch(now).unwrap_or_default();
     for step in steps {
         let segments: Vec<&str> = step
             .at
@@ -58,7 +59,7 @@ pub fn tree(steps: &[Tree], facts: &mut Value, diagnostics: &mut Vec<Diagnostic>
         let mut matched = 0;
         visit(facts, &segments, String::new(), &mut |value, path| {
             matched += 1;
-            shape(&step.shape, value, path, diagnostics);
+            shape(&step.shape, value, path, diagnostics, now);
         });
         log::debug!(
             "tree step {:?} at {:?} matched {matched} facts",
@@ -94,7 +95,7 @@ fn join(path: &str, key: &str) -> String {
 }
 
 /// One step on the value at `path`: a key step on a map, a value step on each scalar at or below it.
-fn shape(step: &Shape, value: &mut Value, path: &str, diagnostics: &mut Vec<Diagnostic>) {
+fn shape(step: &Shape, value: &mut Value, path: &str, diagnostics: &mut Vec<Diagnostic>, now: i64) {
     let mut diagnose = |at: &str, message: String| {
         diagnostics.push(Diagnostic {
             path: at.to_owned(),
@@ -132,11 +133,55 @@ fn shape(step: &Shape, value: &mut Value, path: &str, diagnostics: &mut Vec<Diag
             log::trace!("index by {field} at {path:?} kept {} items", out.len());
             *value = Value::Object(out);
         }
+        Shape::Only(paths) => {
+            let Value::Object(map) = value else {
+                return diagnose(path, format!("only takes a map, not {value}"));
+            };
+            let mut out = Map::new();
+            for path in paths {
+                let segments: Vec<&str> = path.split('.').collect();
+                merge(&mut out, copy(map, &segments));
+            }
+            log::trace!("only at {path:?} kept {} of {} keys", out.len(), map.len());
+            *map = out;
+        }
         _ => leaves(value, path, &mut |leaf, at| {
-            if let Err(message) = convert(step, leaf) {
+            if let Err(message) = convert(step, leaf, now) {
                 diagnose(at, message);
             }
         }),
+    }
+}
+
+/// Every value at `path` under `from`, `*` matching each key, the maps above a kept value kept too.
+fn copy(from: &Map<String, Value>, path: &[&str]) -> Map<String, Value> {
+    let Some((first, rest)) = path.split_first() else {
+        return Map::new();
+    };
+    let mut out = Map::new();
+    for (key, value) in from {
+        if *first != "*" && key != first {
+            continue;
+        }
+        if rest.is_empty() {
+            out.insert(key.clone(), value.clone());
+        } else if let Value::Object(inner) = value {
+            let kept = copy(inner, rest);
+            if !kept.is_empty() {
+                out.insert(key.clone(), Value::Object(kept));
+            }
+        }
+    }
+    out
+}
+
+/// `from` merged into `into`, a map both hold merged in turn.
+fn merge(into: &mut Map<String, Value>, from: Map<String, Value>) {
+    for (key, value) in from {
+        match (into.get_mut(&key), value) {
+            (Some(Value::Object(into)), Value::Object(from)) => merge(into, from),
+            (_, value) => drop(into.insert(key, value)),
+        }
     }
 }
 
@@ -212,7 +257,16 @@ fn flatten(
 }
 
 /// One scalar through a value step, left unchanged with the reason when it does not fit.
-fn convert(step: &Shape, leaf: &mut Value) -> Result<(), String> {
+fn convert(step: &Shape, leaf: &mut Value, now: i64) -> Result<(), String> {
+    if matches!(step, Shape::Age) {
+        let Value::String(text) = leaf else {
+            return Ok(());
+        };
+        let seconds = age_seconds(text, now)
+            .ok_or_else(|| format!("{text:?} is not a duration, date or timestamp"))?;
+        *leaf = Value::from(seconds);
+        return Ok(());
+    }
     let text = match leaf {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
@@ -223,9 +277,98 @@ fn convert(step: &Shape, leaf: &mut Value) -> Result<(), String> {
         Shape::Bytes if leaf.is_number() => return Ok(()),
         Shape::Bytes => bytes(&text)?,
         Shape::Ranges(by) => ranges(&text, by)?,
-        Shape::Nest(_) | Shape::Flatten(_) | Shape::Index(_) => return Ok(()),
+        Shape::Nest(_) | Shape::Flatten(_) | Shape::Index(_) | Shape::Only(_) | Shape::Age => {
+            return Ok(());
+        }
     };
     Ok(())
+}
+
+/// The seconds `text` lies before `now`: a duration (ISO 8601 or words), else a timestamp or date.
+fn age_seconds(text: &str, now: i64) -> Option<i64> {
+    if let Some(seconds) = duration_seconds(text) {
+        return Some(seconds);
+    }
+    Some(now - timestamp_seconds(text)?)
+}
+
+/// The seconds in an ISO 8601 duration (`P7D`, `PT24H`, `P1W`) or words (`7 days`, `1 week 12 hours`).
+fn duration_seconds(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.starts_with(['P', 'p']) {
+        return iso_duration(text);
+    }
+    let (mut total, mut any) = (0i64, false);
+    let mut words = text.split_whitespace();
+    while let Some(number) = words.next() {
+        let value: f64 = number.parse().ok()?;
+        let factor = match words.next()?.to_ascii_lowercase().as_str() {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            "d" | "day" | "days" => 86_400,
+            "w" | "wk" | "wks" | "week" | "weeks" => 604_800,
+            _ => return None,
+        };
+        total = total.checked_add((value * factor as f64) as i64)?;
+        any = true;
+    }
+    any.then_some(total)
+}
+
+/// The seconds in an ISO 8601 duration: weeks, or days with an optional time part.
+fn iso_duration(text: &str) -> Option<i64> {
+    let rest = text.strip_prefix(['P', 'p'])?;
+    let (date, time) = match rest.split_once(['T', 't']) {
+        Some((date, time)) => (date, Some(time)),
+        None => (rest, None),
+    };
+    let (mut total, mut any) = (0i64, false);
+    let mut part = |text: &str, units: &[(char, i64)]| -> Option<()> {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let end = rest.find(|c: char| c.is_ascii_alphabetic())?;
+            let (number, after) = rest.split_at(end);
+            let value: f64 = number.parse().ok()?;
+            let unit = after.chars().next()?;
+            let factor = units
+                .iter()
+                .find(|(u, _)| *u == unit.to_ascii_uppercase())?
+                .1;
+            total = total.checked_add((value * factor as f64) as i64)?;
+            any = true;
+            rest = &after[unit.len_utf8()..];
+        }
+        Some(())
+    };
+    part(date, &[('W', 604_800), ('D', 86_400)])?;
+    if let Some(time) = time {
+        part(time, &[('H', 3600), ('M', 60), ('S', 1)])?;
+    }
+    any.then_some(total)
+}
+
+/// The seconds since the epoch a timestamp or date names, a date read as the midnight after it as uv reads it.
+fn timestamp_seconds(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.len() == 10 {
+        return crate::collect::epoch(&format!("{text}T00:00:00Z")).map(|s| s + 86_400);
+    }
+    let (body, offset) = match text.strip_suffix('Z').or_else(|| text.strip_suffix('z')) {
+        Some(body) => (body, 0),
+        None => {
+            let at = text.len().checked_sub(6)?;
+            let sign = text[at..]
+                .chars()
+                .next()
+                .filter(|c| *c == '+' || *c == '-')?;
+            let (hours, minutes) = text[at + 1..].split_once(':')?;
+            let offset = hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60;
+            (&text[..at], if sign == '-' { -offset } else { offset })
+        }
+    };
+    let body = body.split_once('.').map_or(body, |(whole, _)| whole);
+    Some(crate::collect::epoch(&format!("{body}Z"))? - offset)
 }
 
 /// `text` split on blanks or a literal into typed words, as a list or a map of `fields`.
@@ -323,7 +466,12 @@ mod tests {
 
     fn shaped(steps: Value, facts: Value) -> (Value, Vec<String>) {
         let (mut facts, mut diagnostics) = (facts, Vec::new());
-        tree(&parse(steps).tree, &mut facts, &mut diagnostics);
+        tree(
+            &parse(steps).tree,
+            &mut facts,
+            &mut diagnostics,
+            "2026-12-17T00:00:00Z",
+        );
         (
             facts,
             diagnostics
@@ -497,6 +645,72 @@ mod tests {
         );
         let (kept, said) = shaped(at, json!({"p": "9010-9000"}));
         assert_eq!((kept, said.len()), (json!({"p": "9010-9000"}), 1));
+    }
+
+    #[test]
+    fn only_keeps_the_named_paths_and_the_maps_above_them() {
+        let facts = json!({
+            "npm": {"/h/.npmrc": {"min-release-age": ["7"], "token": ["secret"]}},
+            "uv": {"/h/uv.toml": {"exclude-newer": "7 days", "index": {"password": "x"}}}
+        });
+        assert_eq!(
+            shaped(
+                json!([op(), {"only": ["npm.*.min-release-age", "uv.*.exclude-newer"]}]),
+                facts.clone()
+            )
+            .0,
+            json!({
+                "npm": {"/h/.npmrc": {"min-release-age": ["7"]}},
+                "uv": {"/h/uv.toml": {"exclude-newer": "7 days"}}
+            })
+        );
+        assert_eq!(
+            shaped(
+                json!([op(), {"only": ["*.*.min-release-age"]}]),
+                facts.clone()
+            )
+            .0,
+            json!({"npm": {"/h/.npmrc": {"min-release-age": ["7"]}}})
+        );
+        assert_eq!(
+            shaped(json!([op(), {"only": ["uv.*.missing"]}]), facts).0,
+            json!({}),
+            "a path nothing holds keeps nothing"
+        );
+        for (steps, says) in [
+            (json!([op(), {"only": []}]), "names no path"),
+            (json!([op(), {"only": ["a..b"]}]), "whole segments"),
+            (json!([op(), {"only": ["a*"]}]), "whole segments"),
+        ] {
+            let error = serde_json::from_value::<Parse>(steps.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(says), "{steps}: {error}");
+        }
+    }
+
+    #[test]
+    fn age_reads_a_duration_or_timestamp_into_seconds_before_now() {
+        let (facts, said) = shaped(
+            json!([op(), {"age": "seconds"}]),
+            json!({
+                "days": "7 days", "week": "P1W", "hours": "PT24H", "mixed": "1 week 12 hours",
+                "stamp": "2026-12-10T00:00:00Z", "date": "2026-12-09",
+                "offset": "2026-12-16T00:00:00+02:00", "off": false, "bad": "soon"
+            }),
+        );
+        assert_eq!(
+            facts,
+            json!({
+                "days": 604800, "week": 604800, "hours": 86400, "mixed": 648000,
+                "stamp": 604800, "date": 604800, "offset": 93600, "off": false, "bad": "soon"
+            })
+        );
+        assert_eq!(said, ["bad: \"soon\" is not a duration, date or timestamp"]);
+        let error = serde_json::from_value::<Parse>(json!([op(), {"age": "days"}]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not seconds"), "{error}");
     }
 
     #[test]

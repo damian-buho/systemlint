@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+id: pnpm-config
+read:
+  files-from: ['{accounts.passwd.*.home}/.config/pnpm/rc']
+parse:
+  - {plugin: formats, op: ini}
+  - {only: ['*.minimum-release-age', '*.minimumReleaseAge'], at: '*'}
+into: packages.config.pnpm
+privileged: true

@@ -323,6 +323,10 @@ pub enum Shape {
     Ranges(String),
     /// A list of maps into one map keyed by each item’s string or number at the field.
     Index(String),
+    /// Only the values at these dotted paths kept, `*` matching every key of a map.
+    Only(Vec<String>),
+    /// Each duration or timestamp into the seconds it lies before now.
+    Age,
 }
 
 /// One `parse:` list entry as written.
@@ -342,6 +346,8 @@ struct Entry {
     unit: Option<String>,
     ranges: Option<String>,
     index: Option<String>,
+    only: Option<Vec<String>>,
+    age: Option<String>,
     at: Option<String>,
 }
 
@@ -412,13 +418,15 @@ impl TryFrom<Entry> for Step {
             e.unit.is_some(),
             e.ranges.is_some(),
             e.index.is_some(),
+            e.only.is_some(),
+            e.age.is_some(),
         ];
         let kinds = usize::from(e.plugin.is_some() || e.op.is_some())
             + usize::from(e.section.is_some())
             + usize::from(e.skip.is_some())
             + shapes.iter().filter(|s| **s).count();
         if kinds != 1 {
-            return Err("give exactly one of plugin with op, section, skip, nest, flatten, split, unit, ranges, index".to_owned());
+            return Err("give exactly one of plugin with op, section, skip, nest, flatten, split, unit, ranges, index, only, age".to_owned());
         }
         if e.fields.is_some() && e.split.is_none() {
             return Err("fields names what split yields; give split".to_owned());
@@ -444,6 +452,32 @@ impl TryFrom<Entry> for Step {
             return Ok(Self::Tree(Tree {
                 at: e.at,
                 shape: Shape::Index(field),
+            }));
+        }
+        if let Some(paths) = e.only {
+            if paths.is_empty() {
+                return Err("only names no path".to_owned());
+            }
+            if let Some(path) = paths.iter().find(|p| {
+                p.split('.')
+                    .any(|s| s.is_empty() || (s.contains('*') && s != "*"))
+            }) {
+                return Err(format!(
+                    "only path {path:?} is not a dotted path whose wildcards are whole segments"
+                ));
+            }
+            return Ok(Self::Tree(Tree {
+                at: e.at,
+                shape: Shape::Only(paths),
+            }));
+        }
+        if let Some(unit) = e.age {
+            if unit != "seconds" {
+                return Err(format!("age {unit} is not seconds"));
+            }
+            return Ok(Self::Tree(Tree {
+                at: e.at,
+                shape: Shape::Age,
             }));
         }
         let shape = match (

@@ -121,6 +121,7 @@ Clona el repositorio y ejecuta `make`: cada paso de compilación, destino y punt
 - [Environment variables](../how-to/env.md)
 - [File permissions](../how-to/files.md)
 - [Outputs: SARIF and Prometheus metrics](../how-to/outputs.md)
+- [Package manager cooldowns](../how-to/packages.md)
 - [Plugin protocol v1](../how-to/protocol.md)
 - [Rule book: how to write a shipped rule](../how-to/rule-book.md)
 - [Rules and rulesets](../how-to/rules.md)

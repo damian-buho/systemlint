@@ -51,7 +51,12 @@ fn parsed(id: &str, sudo: &str, file: &str) -> Value {
         Value::Object(reply.facts.into_iter().collect()),
         reply.diagnostics,
     );
-    systemlint::steps::tree(&collector.parse.tree, &mut facts, &mut diagnostics);
+    systemlint::steps::tree(
+        &collector.parse.tree,
+        &mut facts,
+        &mut diagnostics,
+        "2026-01-01T00:00:00Z",
+    );
     assert!(
         diagnostics.is_empty(),
         "{id} {sudo} {file}: {} diagnostics",

@@ -5532,6 +5532,46 @@ org:
               - firewall
               - systemd
             title: nftables is enabled but its service failed
+          - id: packages/npm-release-age
+            ruleset: packages
+            score: 5.0
+            severity: warning
+            tags:
+              - default
+              - packages
+            title: npm installs packages with no release cooldown
+          - id: packages/npm-scripts
+            ruleset: packages
+            score: 5.5
+            severity: warning
+            tags:
+              - default
+              - packages
+            title: npm runs install scripts without a reviewed allow-list
+          - id: packages/pnpm-release-age
+            ruleset: packages
+            score: 5.0
+            severity: warning
+            tags:
+              - default
+              - packages
+            title: pnpm installs packages with no release cooldown
+          - id: packages/uv-project-release-age
+            ruleset: packages
+            score: 5.0
+            severity: warning
+            tags:
+              - default
+              - packages
+            title: uv installs a project’s packages with no release cooldown
+          - id: packages/uv-release-age
+            ruleset: packages
+            score: 5.0
+            severity: warning
+            tags:
+              - default
+              - packages
+            title: uv installs packages with no release cooldown
           - id: pam/faillock-deny
             ruleset: pam
             score: 2.0

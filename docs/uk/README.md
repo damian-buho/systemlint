@@ -121,6 +121,7 @@ docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEA
 - [Environment variables](../how-to/env.md)
 - [File permissions](../how-to/files.md)
 - [Outputs: SARIF and Prometheus metrics](../how-to/outputs.md)
+- [Package manager cooldowns](../how-to/packages.md)
 - [Plugin protocol v1](../how-to/protocol.md)
 - [Rule book: how to write a shipped rule](../how-to/rule-book.md)
 - [Rules and rulesets](../how-to/rules.md)

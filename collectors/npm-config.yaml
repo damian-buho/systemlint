@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+id: npm-config
+read:
+  files-from: ['{accounts.passwd.*.home}/.npmrc']
+parse:
+  - {plugin: formats, op: ini}
+  - {only: ['*.min-release-age', '*.ignore-scripts', '*.strict-allow-scripts', '*.dangerously-allow-all-scripts'], at: '*'}
+into: packages.config.npm
+privileged: true

@@ -119,6 +119,7 @@ Clone the repository and run `make` — every build step, target and entry point
 - [Environment variables](docs/how-to/env.md)
 - [File permissions](docs/how-to/files.md)
 - [Outputs: SARIF and Prometheus metrics](docs/how-to/outputs.md)
+- [Package manager cooldowns](docs/how-to/packages.md)
 - [Plugin protocol v1](docs/how-to/protocol.md)
 - [Rule book: how to write a shipped rule](docs/how-to/rule-book.md)
 - [Rules and rulesets](docs/how-to/rules.md)
