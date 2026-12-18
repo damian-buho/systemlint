@@ -63,9 +63,13 @@ epoch="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
 log "packing ${stage} -> ${tarball} (mtime ${epoch})"
 tar --create --directory "${stage}" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" --mode='u=rwX,go=rX' bin lib share | gzip --no-name --best > "${tarball}"
 # A loose executable left in dist/ shadows this archive when artifact-executable.sh resolves it; keep it in step
-loose="${tarball%.tar.gz}"
-if [ -e "${loose}" ]; then
-	log "refreshing the loose executable ${loose}"
-	install --mode=0755 "${stage}/bin/systemlint" "${loose}"
-fi
+suffix="${tarball#dist/systemlint}"
+suffix="${suffix%.tar.gz}"
+for built in "${stage}/bin/"* "${stage}/lib/systemlint/plugins/"*; do
+	loose="dist/$(basename "${built}")${suffix}"
+	if [ -e "${loose}" ]; then
+		log "refreshing the loose executable ${loose}"
+		install --mode=0755 "${built}" "${loose}"
+	fi
+done
 printf '%s\n' "${tarball}"
