@@ -5532,46 +5532,6 @@ org:
               - firewall
               - systemd
             title: nftables is enabled but its service failed
-          - id: packages/npm-release-age
-            ruleset: packages
-            score: 5.0
-            severity: warning
-            tags:
-              - default
-              - packages
-            title: npm installs packages with no release cooldown
-          - id: packages/npm-scripts
-            ruleset: packages
-            score: 5.5
-            severity: warning
-            tags:
-              - default
-              - packages
-            title: npm runs install scripts without a reviewed allow-list
-          - id: packages/pnpm-release-age
-            ruleset: packages
-            score: 5.0
-            severity: warning
-            tags:
-              - default
-              - packages
-            title: pnpm installs packages with no release cooldown
-          - id: packages/uv-project-release-age
-            ruleset: packages
-            score: 5.0
-            severity: warning
-            tags:
-              - default
-              - packages
-            title: uv installs a project’s packages with no release cooldown
-          - id: packages/uv-release-age
-            ruleset: packages
-            score: 5.0
-            severity: warning
-            tags:
-              - default
-              - packages
-            title: uv installs packages with no release cooldown
           - id: pam/faillock-deny
             ruleset: pam
             score: 2.0
@@ -7234,24 +7194,6 @@ org:
               - iso
               - nist
             title: sudo is not installed
-          - id: sysctl/config-glob-not-applied
-            ruleset: sysctl
-            score: 3.5
-            severity: warning
-            tags:
-              - default
-              - sysctl
-              - stability
-            title: A glob in sysctl.d does not hold for every key it matches
-          - id: sysctl/config-not-applied
-            ruleset: sysctl
-            score: 3.5
-            severity: warning
-            tags:
-              - default
-              - sysctl
-              - stability
-            title: A setting in sysctl.d is not what the kernel runs
           - id: tcp/tw-reuse-without-timestamps
             ruleset: tcp
             severity: advice
