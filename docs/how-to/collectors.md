@@ -288,11 +288,14 @@ the documents agree and 1 when they differ, so a pipeline can gate on it.
 `apt.sources.*.suites` prints every source’s suites and `systemd.state.*.active`
 every unit’s state. A key holding a dot needs the JSON Pointer form
 (`/systemd/state/ssh.service/active`). `--format json` or `yaml` prints one map of
-path to value instead. Without FACTS it collects now, running only the collectors
-the path touches and what they need, and never checks containers; FACTS, or `-`
-for stdin, reads a saved document. It exits 0 when the path bound something, 1
-when it bound nothing, and 2 for a path with a `{path}` segment, which a query has
-no subject to read another fact from.
+path to value instead. A subject a collector could not read prints `unreadable`
+with the reason from the collector, `null` in JSON and YAML. Without FACTS it
+collects now, running only the collectors the path touches and what they need,
+and never checks containers; FACTS, or `-` for stdin, reads a saved document. It
+exits 0 when the path bound something, 1 when it bound nothing, and 2 for a path
+with a `{path}` segment, which a query has no subject to read another fact from.
+`-v` also prints a starter rule for the path on stderr, its `expect` the type of
+the first fact bound, ready to paste under `check.rulesets` or into a ruleset file.
 
 ## Containers
 

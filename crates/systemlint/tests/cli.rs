@@ -1301,6 +1301,50 @@ fn facts_query_exits_2_for_a_join_path_and_6_for_an_unreadable_document() {
 }
 
 #[test]
+fn facts_query_names_an_unreadable_path_and_verbose_offers_a_starter_rule() {
+    let dir = base("facts-query-unreadable");
+    let document = dir.join("facts.yaml");
+    std::fs::write(
+        &document,
+        "meta: {schema: 1}\nfiles:\n  home: {}\ncollectors:\n  homes:\n    status: ok\n    into: files.home\n    unreadable:\n      /home/secret/.ssh: permission denied\n",
+    )
+    .unwrap();
+    let document = document.to_str().unwrap();
+    let (code, stdout, stderr) = capture(&dir, &["facts", "query", "files.home.*.mode", document]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        stdout,
+        "files.home./home/secret/.ssh.mode: unreadable: permission denied\n"
+    );
+    let (code, stdout, _) = capture(
+        &dir,
+        &[
+            "facts",
+            "query",
+            "files.home.*.mode",
+            document,
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(code, 0);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["files.home./home/secret/.ssh.mode"],
+        serde_json::json!(null)
+    );
+    let (code, _, stderr) = capture(
+        &dir,
+        &["-v", "facts", "query", "files.home.*.mode", document],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("facts-query/files-home-each-mode") && stderr.contains("expect: { }"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn check_baseline_marks_findings_and_fail_on_new_fails_only_regressions() {
     let dir = base("check-baseline");
     let config = "check:\n  rulesets:\n    t: {tags: [default], rules: {t/a: {fact: x, expect: {const: 2}, severity: error}, t/b: {fact: y, expect: {const: 2}, severity: error}, t/c: {fact: z, expect: {const: 2}, severity: error}}}\n";

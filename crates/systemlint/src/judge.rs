@@ -351,11 +351,41 @@ fn subjects(document: &Value, path: &[Segment]) -> Option<Vec<Vec<String>>> {
     walk(document, document, prefix, &[], Vec::new(), &mut found).then_some(found)
 }
 
-/// One fact a query path binds: the concrete dotted path and the value there.
+/// One entry a query path binds: a fact and the value there, or a path a collector could not read and why.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Bound {
-    pub path: String,
-    pub value: Value,
+pub enum Bound {
+    Fact { path: String, value: Value },
+    Unreadable { path: String, reason: String },
+}
+
+impl Bound {
+    /// The concrete dotted path this entry names.
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Fact { path, .. } | Self::Unreadable { path, .. } => path,
+        }
+    }
+}
+
+/// Why no fact sits at `path`: the first collector’s `unreadable` entry there, if one names it.
+fn unreadable_reason(document: &Value, path: &str) -> Option<String> {
+    document["collectors"]
+        .as_object()?
+        .values()
+        .find_map(|outcome| {
+            let into = outcome["into"].as_str()?;
+            outcome["unreadable"]
+                .as_object()?
+                .iter()
+                .find_map(|(refused, reason)| {
+                    crate::collector::overlaps(&format!("{into}.{refused}"), path).then(|| {
+                        reason
+                            .as_str()
+                            .unwrap_or("the collector could not read it")
+                            .to_owned()
+                    })
+                })
+        })
 }
 
 /// Every binding of the rule fact path `text` in `document`, a `*` taking each key in turn.
@@ -374,14 +404,17 @@ pub fn query(document: &Value, text: &str) -> Result<Vec<Bound>, String> {
     let mut bounds = Vec::new();
     for bound in found {
         let keys = concrete(&path, &bound);
-        let Some(value) = get(document, &keys) else {
-            log::trace!("{} is absent", keys.join("."));
-            continue;
-        };
-        bounds.push(Bound {
-            path: keys.join("."),
-            value: value.clone(),
-        });
+        let at = keys.join(".");
+        match get(document, &keys) {
+            Some(value) => bounds.push(Bound::Fact {
+                path: at,
+                value: value.clone(),
+            }),
+            None => match unreadable_reason(document, &at) {
+                Some(reason) => bounds.push(Bound::Unreadable { path: at, reason }),
+                None => log::trace!("{at} is absent"),
+            },
+        }
     }
     Ok(bounds)
 }
@@ -1884,11 +1917,11 @@ mod tests {
         assert_eq!(
             query(&document, "apt.sources.*.suites").unwrap(),
             vec![
-                Bound {
+                Bound::Fact {
                     path: "apt.sources./etc/apt/sources.list:1.suites".into(),
                     value: json!(["jammy"])
                 },
-                Bound {
+                Bound::Fact {
                     path: "apt.sources./etc/apt/sources.list:10.suites".into(),
                     value: json!(["jammy-updates"])
                 },
@@ -1901,7 +1934,7 @@ mod tests {
         let document = json!({"systemd": {"state": {"ssh.service": {"active": "active"}}}});
         assert_eq!(
             query(&document, "/systemd/state/ssh.service/active").unwrap(),
-            vec![Bound {
+            vec![Bound::Fact {
                 path: "systemd.state.ssh.service.active".into(),
                 value: json!("active")
             }]
@@ -1919,9 +1952,28 @@ mod tests {
         let paths: Vec<String> = query(&document, "a.*.b")
             .unwrap()
             .into_iter()
-            .map(|b| b.path)
+            .map(|b| b.path().to_owned())
             .collect();
         assert_eq!(paths, ["a.0.b", "a.1.b"]);
+    }
+
+    #[test]
+    fn query_names_a_path_a_partial_collector_could_not_read() {
+        let document = json!({
+            "files": {"home": {}},
+            "collectors": {"homes": {
+                "status": "ok",
+                "into": "files.home",
+                "unreadable": {"/home/secret/.ssh": "permission denied"}
+            }}
+        });
+        assert_eq!(
+            query(&document, "files.home.*.mode").unwrap(),
+            vec![Bound::Unreadable {
+                path: "files.home./home/secret/.ssh.mode".into(),
+                reason: "permission denied".into()
+            }]
+        );
     }
 
     #[test]

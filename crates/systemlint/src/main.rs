@@ -454,7 +454,7 @@ fn run() -> ExitCode {
                 path,
                 input,
                 format,
-            }) => query_facts(&config, &path, &input, format, cli.quiet),
+            }) => query_facts(&config, &path, &input, format, cli.quiet, cli.verbose),
             None => facts(
                 &config,
                 root.as_deref(),
@@ -957,7 +957,14 @@ fn compare(old: &Path, new: &Path, format: DiffFormat) -> u8 {
 }
 
 /// Prints the facts a path binds, from a saved document or a collection narrowed to what it touches, answering 1 when it binds none.
-fn query_facts(config: &Config, path: &str, input: &Input, format: QueryFormat, quiet: bool) -> u8 {
+fn query_facts(
+    config: &Config,
+    path: &str,
+    input: &Input,
+    format: QueryFormat,
+    quiet: bool,
+    verbose: bool,
+) -> u8 {
     let prefix = match judge::literal_prefix(path) {
         Ok(prefix) => prefix,
         Err(error) => {
@@ -989,6 +996,9 @@ fn query_facts(config: &Config, path: &str, input: &Input, format: QueryFormat, 
         }
     };
     log::debug!("{} facts bound by {path:?}", bounds.len());
+    if verbose {
+        eprintln!("{}", starter_rule(path, &bounds));
+    }
     let text = match query_text(&bounds, format) {
         Ok(text) => text,
         Err(error) => {
@@ -1003,22 +1013,35 @@ fn query_facts(config: &Config, path: &str, input: &Input, format: QueryFormat, 
     if bounds.is_empty() { EXIT_FAIL } else { 0 }
 }
 
-/// `bounds` as `plain` lines, or as a json or yaml map of path to value.
+/// `bounds` as `plain` lines, or as a json or yaml map of path to value, an unreadable path `null` there.
 fn query_text(bounds: &[judge::Bound], format: QueryFormat) -> Result<String, String> {
     use std::fmt::Write as _;
 
     match format {
         QueryFormat::Plain => Ok(bounds.iter().fold(String::new(), |mut out, bound| {
-            let value = match &bound.value {
-                Value::String(text) if !text.chars().any(char::is_control) => text.clone(),
-                value => value.to_string(),
+            let line = match bound {
+                judge::Bound::Fact { path, value } => {
+                    let value = match value {
+                        Value::String(text) if !text.chars().any(char::is_control) => text.clone(),
+                        value => value.to_string(),
+                    };
+                    format!("{path}: {value}")
+                }
+                judge::Bound::Unreadable { path, reason } => {
+                    format!("{path}: unreadable: {reason}")
+                }
             };
-            let _ = writeln!(out, "{}: {value}", bound.path);
+            let _ = writeln!(out, "{line}");
             out
         })),
         QueryFormat::Json | QueryFormat::Yaml => {
-            let map: std::collections::BTreeMap<&str, &Value> =
-                bounds.iter().map(|b| (b.path.as_str(), &b.value)).collect();
+            let map: std::collections::BTreeMap<&str, Value> = bounds
+                .iter()
+                .map(|b| match b {
+                    judge::Bound::Fact { path, value } => (path.as_str(), value.clone()),
+                    judge::Bound::Unreadable { path, .. } => (path.as_str(), Value::Null),
+                })
+                .collect();
             match format {
                 QueryFormat::Json => serde_json::to_string_pretty(&map)
                     .map(|text| text + "\n")
@@ -1028,6 +1051,39 @@ fn query_text(bounds: &[judge::Bound], format: QueryFormat) -> Result<String, St
             }
         }
     }
+}
+
+/// A paste-ready rule skeleton for `path`, its `expect` the type of the first fact bound.
+fn starter_rule(path: &str, bounds: &[judge::Bound]) -> String {
+    let kind = bounds.iter().find_map(|b| match b {
+        judge::Bound::Fact { value, .. } => Some(match value {
+            Value::Object(_) => "object",
+            Value::Array(_) => "array",
+            Value::String(_) => "string",
+            Value::Number(_) => "number",
+            Value::Bool(_) => "boolean",
+            Value::Null => "null",
+        }),
+        judge::Bound::Unreadable { .. } => None,
+    });
+    let slug = path
+        .replace('*', "each")
+        .chars()
+        .map(|c| match c.is_ascii_alphanumeric() {
+            true => c.to_ascii_lowercase(),
+            false => '-',
+        })
+        .collect::<String>();
+    let slug = slug
+        .split('-')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let expect = kind.map_or("{ }".to_owned(), |kind| format!("{{type: {kind}}}"));
+    let quoted = serde_json::to_string(path).unwrap_or_else(|_| format!("\"{path}\""));
+    format!(
+        "# A starter rule for this query, under check.rulesets or a ruleset file:\nfacts-query:\n  tags: [default]\n  rules:\n    facts-query/{slug}:\n      title: {quoted}\n      fact: {quoted}\n      expect: {expect}"
+    )
 }
 
 fn facts_for(config: &Config, input: &Input, quiet: bool) -> Result<(Value, bool), u8> {
