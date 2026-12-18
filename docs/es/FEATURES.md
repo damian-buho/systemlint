@@ -23,6 +23,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 - La misma ejecución analiza un host en vivo, un sistema de archivos raíz montado con `--root` o el entorno de una imagen de contenedor con `--image-config`, así una imagen de referencia se revisa antes de publicarse.
 - Los recolectores se ejecutan en paralelo y cada archivo, comando y respuesta tiene un límite de tamaño y de tiempo, así un montaje NFS muerto o un registro enorme nunca detiene la ejecución.
 - Un documento guardado recuerda cuándo se recolectó: los hechos que caducan, como los procesos en ejecución, expiran y sus reglas informan `Not run` en lugar de juzgar el host de ayer.
+- `systemlint facts diff OLD NEW` compara dos documentos guardados ruta por ruta e imprime lo añadido, lo quitado o lo cambiado, ignorando lo que cambia en cada ejecución (identificadores de proceso, uso de los montajes, la tabla de procesos), con `--format json` para máquinas y salida 1 si hay diferencias.
 
 ### El host y cada contenedor en una sola ejecución
 
@@ -82,6 +83,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 - Una calificación de S a F y un recuento por fila cierran la ejecución, y separan las reglas que aún puedes activar de las que no tienen nada que juzgar en el host.
 - `--plain` imprime una línea separada por tabuladores por hallazgo, para `grep`, `awk` y lectores de pantalla, y el color nunca lleva el significado por sí solo y se apaga con `NO_COLOR`, `TERM=dumb` o una tubería.
 - Los recuentos y tamaños se agrupan y se escalan como los escribe la configuración regional del lector.
+- `check --baseline PREVIOUS` marca cada hallazgo como `new` o `unchanged` por su huella SARIF y cuenta los corregidos en una fila `Baseline` del resumen, y `--fail-on new` falla solo ante regresiones, para CI sobre una imagen que empieza con hallazgos conocidos.
 
 ### Secretos y código inyectado en cada entorno
 

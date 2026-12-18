@@ -5,8 +5,8 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: systemlint\n"
-"Report-Msgid-Bugs-To: https://codeberg.org/damian-buho/systemlint/issues\n"
-"POT-Creation-Date: 2026-01-01 00:00+0000\n"
+"Report-Msgid-Bugs-To: https://github.com/damian-buho/systemlint/issues\n"
+"POT-Creation-Date: 2026-12-18 00:27+0000\n"
 "PO-Revision-Date: 2026-01-01 00:00+0000\n"
 "Last-Translator: \n"
 "Language-Team: Spanish\n"
@@ -15,3 +15,22 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:9
+msgid "Compile systemlint %s"
+msgstr "Compilar systemlint %s"
+
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:12
+msgid "Make %s directory"
+msgstr "Crear el directorio %s"
+
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:15
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:21
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:25
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:28
+msgid "Copy %s to %s"
+msgstr "Copiar %s a %s"
+
+#: .container/user/entrypoint.d/5000-start.sh:9
+msgid "No command executed, will run %s"
+msgstr "No se ejecutó ningún comando, se ejecutará %s"

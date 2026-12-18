@@ -1,12 +1,12 @@
-# Copyright (C) 2026 
 # SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 msgid ""
 msgstr ""
-"Project-Id-Version: systemlint\n"
-"Report-Msgid-Bugs-To: https://codeberg.org/damian-buho/systemlint/issues\n"
-"POT-Creation-Date: 2026-01-01 00:00+0000\n"
+"Project-Id-Version: systemlint 0.269.4-6-g529dbe0\n"
+"Report-Msgid-Bugs-To: https://github.com/damian-buho/systemlint/issues\n"
+"POT-Creation-Date: 2026-12-18 00:27+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14,3 +14,22 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:9
+msgid "Compile systemlint %s"
+msgstr ""
+
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:12
+msgid "Make %s directory"
+msgstr ""
+
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:15
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:21
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:25
+#: .container/compile-rust/build.d/compile-rust/post/500-cargo-build.sh:28
+msgid "Copy %s to %s"
+msgstr ""
+
+#: .container/user/entrypoint.d/5000-start.sh:9
+msgid "No command executed, will run %s"
+msgstr ""
