@@ -12,5 +12,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 - Los recolectores se ejecutan en paralelo y cada archivo, comando y respuesta tiene un límite de tamaño y de tiempo, así un montaje NFS muerto o un registro enorme nunca detiene la ejecución.
 - Un documento guardado recuerda cuándo se recolectó: los hechos que caducan, como los procesos en ejecución, expiran y sus reglas informan `Not run` en lugar de juzgar el host de ayer.
 - `systemlint facts diff OLD NEW` compara dos documentos guardados ruta por ruta e imprime lo añadido, lo quitado o lo cambiado, ignorando lo que cambia en cada ejecución (identificadores de proceso, uso de los montajes, la tabla de procesos), con `--format json` para máquinas y salida 1 si hay diferencias.
+- `systemlint facts query PATH` imprime lo que vincula una ruta de regla, con `*` tomando cada clave, desde un documento de hechos guardado o desde una ejecución en vivo que recolecta solo lo que toca la ruta, así un documento de 14 000 líneas se lee ruta por ruta.
 
 <!-- textlint-enable -->

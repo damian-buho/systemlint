@@ -10,3 +10,4 @@ SPDX-License-Identifier: AGPL-3.0-only
 - Collectors run in parallel and every file, command and answer has a size and time limit, so a dead NFS mount or a huge log never stalls the run.
 - A saved document remembers when it was collected: facts that go stale, such as running processes, expire and their rules report `Not run` instead of judging yesterday’s host.
 - `systemlint facts diff OLD NEW` compares two saved documents path by path and prints what was added, removed or changed, ignoring what changes every run (process IDs, mount usage, the running process table), with `--format json` for machines and exit 1 on a difference.
+- `systemlint facts query PATH` prints what a rule path binds, a `*` taking each key, from a saved facts document or a live run that collects only what the path touches, so a 14,000-line document is read one path at a time.
