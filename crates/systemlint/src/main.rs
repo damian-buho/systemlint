@@ -1395,6 +1395,7 @@ fn lint(
                 arrange,
             ),
             Format::Json => report::lint_json_targets(&document, &checks, &others),
+            Format::Junit => report::lint_junit_targets(&document, &checks, &others),
             Format::Sarif => report::lint_sarif_targets(&document, &checks, &others),
             Format::Textfile => report::lint_textfile_targets(&document, &checks, &others),
         };
@@ -1410,7 +1411,7 @@ fn lint(
         }
         let mode = match format {
             Format::Textfile => 0o644,
-            Format::Human | Format::Json | Format::Sarif => 0o600,
+            Format::Human | Format::Json | Format::Junit | Format::Sarif => 0o600,
         };
         document::write(output.unwrap_or(Path::new("-")), &text, mode).map_err(|error| {
             eprintln!("{error}");

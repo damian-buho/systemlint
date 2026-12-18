@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use systemlint::judge::{BaselineState, Check, Outcome, Waived, Waiver, compile, level_of, lint};
 use systemlint::report::{
     Arrange, Colour, FailOn, Rating, Sort, colour, lint_human, lint_human_targets, lint_json,
-    lint_plain, lint_sarif, lint_textfile, rate, weight,
+    lint_junit, lint_junit_targets, lint_plain, lint_sarif, lint_textfile, rate, weight,
 };
 use systemlint::rules::Library;
 
@@ -1708,4 +1708,63 @@ fn fail_on_new_reaches_only_checks_marked_new() {
     assert!(!FailOn::New.reached(&[known]));
     assert!(!FailOn::Never.reached(&[fresh]));
     assert_eq!("new".parse::<FailOn>().unwrap(), FailOn::New);
+}
+
+const JUNIT: &str = "fact: apt.sources.*.uri\nexpect: {pattern: '^https://'}\nmessage: '{subject} fetches over {got}'\nfix: switch the source to “https://”\nseverity: warning\n";
+
+#[test]
+fn junit_reports_one_case_per_check_sorted_with_failures_and_fixes() {
+    let document = facts("root");
+    let checks = run(JUNIT, &document, &[]);
+    let out = lint_junit(&document, &checks);
+    assert!(
+        out.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"systemlint\" tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">\n  <testsuite name=\"host\" tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">\n"),
+        "{out}"
+    );
+    let pass = out
+        .find("<testcase classname=\"apt/https\" name=\"/etc/apt/sources.list.d/ubuntu.sources\"/>")
+        .unwrap();
+    let fail = out
+        .find("<testcase classname=\"apt/https\" name=\"/etc/apt/sources.list.d/old.sources\">")
+        .unwrap();
+    assert!(fail < pass, "sorted by rule then subject: {out}");
+    assert!(
+        out.contains("<failure message=\"/etc/apt/sources.list.d/old.sources fetches over “http://old.example/debian”\">/etc/apt/sources.list.d/old.sources fetches over “http://old.example/debian”\nswitch the source to “https://”</failure>"),
+        "{out}"
+    );
+}
+
+#[test]
+fn junit_skips_what_is_not_a_failure_and_escapes_xml() {
+    let document = json!({"meta": {}});
+    let checks = run("fact: nothing.here\nexpect: {const: 1}\n", &document, &[]);
+    let out = lint_junit(&document, &checks);
+    assert!(
+        out.contains("tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"1\""),
+        "{out}"
+    );
+    assert!(out.contains("<skipped message=\"unknown: "), "{out}");
+
+    let document = json!({"meta": {}, "x": {"y": "<&"}});
+    let checks = run(
+        "fact: x.y\nexpect: {const: 1}\nmessage: '{got}'\n",
+        &document,
+        &[],
+    );
+    let out = lint_junit(&document, &checks);
+    assert!(out.contains("message=\"“&lt;&amp;”\""), "{out}");
+    assert!(out.contains(">“&lt;&amp;”</failure>"), "{out}");
+}
+
+#[test]
+fn junit_puts_each_container_in_its_own_suite() {
+    let document = facts("root");
+    let checks = run(JUNIT, &document, &[]);
+    let out = lint_junit_targets(&document, &checks, &[("ci/runner", &document, &checks)]);
+    assert_eq!(out.matches("<testsuite ").count(), 2, "{out}");
+    assert!(
+        out.contains("<testsuite name=\"ci/runner\" tests=\"2\" failures=\"1\""),
+        "{out}"
+    );
+    assert!(out.contains("tests=\"4\" failures=\"2\""), "{out}");
 }

@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Outputs: SARIF and Prometheus metrics
 
-`systemlint check` prints a human report by default. Two more formats feed
+`systemlint check` prints a human report by default. Three more formats feed
 other tools, and `--output PATH` (`SYSTEMLINT_OUTPUT`, the flag winning)
 writes any format to a file through a temporary sibling and a rename, so a
 reader never sees half a report. `--output -` prints to stdout. A new file is
@@ -38,6 +38,23 @@ not run, unknown, waived or in conflict keep their place before the findings,
 and the `Final report` rows stay last. `check.sort` and `check.reverse: true`
 set the default; either flag replaces both. JSON, SARIF and textfile keep
 their fixed order for the tools that read them.
+
+## JUnit
+
+`--format junit` writes JUnit XML, which CI test tabs (GitHub Actions, GitLab,
+Jenkins) read as one test per check.
+
+```sh
+systemlint check --format junit --output systemlint.xml
+```
+
+Each check is a `<testcase>`, its `classname` the rule and its `name` the last
+subject key, or the fact path when the rule has no subject; checks are sorted by
+rule, then subject. A failing check carries its message and fix in a
+`<failure>`; a waived failure, an `unknown`, a `skip`, a `not-applicable`, a
+`conflict` or a `manual` rule is a `<skipped>` with its reason; a pass is an
+empty case. Each container gets its own `<testsuite>`, named by its key, under
+one `<testsuites>` that sums them.
 
 ## SARIF
 

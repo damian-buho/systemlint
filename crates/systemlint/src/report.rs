@@ -1812,6 +1812,160 @@ pub fn lint_json(document: &Value, checks: &[Check]) -> String {
     serde_json::to_string_pretty(&report).unwrap_or_default() + "\n"
 }
 
+/// `text` escaped for XML, the control characters XML forbids dropped.
+fn xml(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '&' => Some("&amp;".to_owned()),
+            '<' => Some("&lt;".to_owned()),
+            '>' => Some("&gt;".to_owned()),
+            '"' => Some("&quot;".to_owned()),
+            '\'' => Some("&apos;".to_owned()),
+            c if c.is_control() && c != '\n' && c != '\t' => None,
+            c => Some(c.to_string()),
+        })
+        .collect()
+}
+
+/// `text` escaped for an XML attribute, its line breaks as spaces.
+fn xml_attribute(text: &str) -> String {
+    xml(text).replace(['\n', '\r'], " ")
+}
+
+/// The counts JUnit asks of a suite: its checks, the failing ones, and those not judged as a failure.
+fn junit_counts(checks: &[Check]) -> (usize, usize, usize) {
+    let failures = checks.iter().filter(|c| c.is_failing()).count();
+    let skipped = checks
+        .iter()
+        .filter(|c| c.outcome != Outcome::Pass && !c.is_failing())
+        .count();
+    (checks.len(), failures, skipped)
+}
+
+/// The JUnit `<testcase>` of one check: a failure carries its message and fix, everything not judged as a failure is skipped with its reason.
+fn junit_case(check: &Check) -> String {
+    let name = match check.subject.is_empty() {
+        true => check.fact.clone(),
+        false => check.subject_label(),
+    };
+    let open = format!(
+        "    <testcase classname=\"{}\" name=\"{}\"",
+        xml_attribute(&check.rule),
+        xml_attribute(&name)
+    );
+    let (failure, skipped): (bool, Option<String>) = match check.outcome {
+        Outcome::Pass => (false, None),
+        Outcome::Fail if check.is_failing() => (true, None),
+        Outcome::Fail => (
+            false,
+            Some(check.waiver.as_ref().map_or_else(
+                || "waived".to_owned(),
+                |w| format!("waived until {}: {}", w.until, w.reason),
+            )),
+        ),
+        Outcome::Unknown => (
+            false,
+            Some(format!(
+                "unknown: {}",
+                check.reason.as_deref().unwrap_or("the fact is absent")
+            )),
+        ),
+        Outcome::Skip => (
+            false,
+            Some(format!(
+                "not run: {}",
+                check.reason.as_deref().unwrap_or_default()
+            )),
+        ),
+        Outcome::NotApplicable => (
+            false,
+            Some(format!(
+                "not applicable: {}",
+                check.reason.as_deref().unwrap_or_default()
+            )),
+        ),
+        Outcome::Conflict => (
+            false,
+            Some(format!(
+                "conflict: {}",
+                check.reason.as_deref().unwrap_or_default()
+            )),
+        ),
+        Outcome::Manual => (
+            false,
+            Some(format!(
+                "manual: {}",
+                check.title.as_deref().unwrap_or_default()
+            )),
+        ),
+    };
+    if failure {
+        let message = check.message.as_deref().unwrap_or("the check failed");
+        let fix = check.fix.as_ref().map(Fix::text).unwrap_or_default();
+        let body = match fix.is_empty() {
+            true => xml(message),
+            false => format!("{}\n{}", xml(message), xml(&fix)),
+        };
+        return format!(
+            "{open}>\n      <failure message=\"{}\">{body}</failure>\n    </testcase>\n",
+            xml_attribute(message)
+        );
+    }
+    match skipped {
+        Some(reason) => format!(
+            "{open}>\n      <skipped message=\"{}\"/>\n    </testcase>\n",
+            xml_attribute(&reason)
+        ),
+        None => format!("{open}/>\n"),
+    }
+}
+
+/// One JUnit `<testsuite>`, its checks sorted by rule and then subject.
+fn junit_suite(name: &str, checks: &[Check]) -> String {
+    let mut sorted: Vec<&Check> = checks.iter().collect();
+    sorted.sort_by(|a, b| {
+        (&a.rule, a.subject_text(), &a.fact).cmp(&(&b.rule, b.subject_text(), &b.fact))
+    });
+    let (tests, failures, skipped) = junit_counts(checks);
+    let mut out = format!(
+        "  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" errors=\"0\" skipped=\"{skipped}\">\n",
+        xml_attribute(name)
+    );
+    for check in sorted {
+        out.push_str(&junit_case(check));
+    }
+    out.push_str("  </testsuite>\n");
+    out
+}
+
+/// `suites` as one JUnit document, each suite by name.
+fn junit(suites: Vec<(&str, &[Check])>) -> String {
+    let mut body = String::new();
+    let (mut tests, mut failures, mut skipped) = (0, 0, 0);
+    for (name, checks) in suites {
+        let (t, f, s) = junit_counts(checks);
+        (tests, failures, skipped) = (tests + t, failures + f, skipped + s);
+        body.push_str(&junit_suite(name, checks));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"systemlint\" tests=\"{tests}\" failures=\"{failures}\" errors=\"0\" skipped=\"{skipped}\">\n{body}</testsuites>\n"
+    )
+}
+
+/// The run as JUnit XML, one testcase per check, for CI test tabs.
+pub fn lint_junit(_document: &Value, checks: &[Check]) -> String {
+    junit(vec![("host", checks)])
+}
+
+/// [`lint_junit`] with one suite per container, named by its key.
+pub fn lint_junit_targets(_document: &Value, checks: &[Check], targets: &[Target]) -> String {
+    junit(
+        std::iter::once(("host", checks))
+            .chain(targets.iter().map(|(key, _, checks)| (*key, *checks)))
+            .collect(),
+    )
+}
+
 /// The SARIF level of a failure: error, warning, or note for info and advice.
 fn level(severity: Option<Severity>) -> &'static str {
     match severity {
@@ -2083,6 +2237,7 @@ pub fn lint_textfile(document: &Value, checks: &[Check]) -> String {
 pub enum Format {
     Human,
     Json,
+    Junit,
     Sarif,
     Textfile,
 }
