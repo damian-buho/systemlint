@@ -1920,18 +1920,23 @@ fn junit_case(check: &Check) -> String {
     }
 }
 
-/// One JUnit `<testsuite>`, its checks sorted by rule and then subject.
-fn junit_suite(name: &str, checks: &[Check]) -> String {
+/// `checks` sorted by rule, then subject, then fact, the order the machine formats print.
+fn sorted(checks: &[Check]) -> Vec<&Check> {
     let mut sorted: Vec<&Check> = checks.iter().collect();
     sorted.sort_by(|a, b| {
         (&a.rule, a.subject_text(), &a.fact).cmp(&(&b.rule, b.subject_text(), &b.fact))
     });
+    sorted
+}
+
+/// One JUnit `<testsuite>`, its checks sorted by rule and then subject.
+fn junit_suite(name: &str, checks: &[Check]) -> String {
     let (tests, failures, skipped) = junit_counts(checks);
     let mut out = format!(
         "  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" errors=\"0\" skipped=\"{skipped}\">\n",
         xml_attribute(name)
     );
-    for check in sorted {
+    for check in sorted(checks) {
         out.push_str(&junit_case(check));
     }
     out.push_str("  </testsuite>\n");
@@ -1963,6 +1968,214 @@ pub fn lint_junit_targets(_document: &Value, checks: &[Check], targets: &[Target
         std::iter::once(("host", checks))
             .chain(targets.iter().map(|(key, _, checks)| (*key, *checks)))
             .collect(),
+    )
+}
+
+/// The host’s checks and each target’s, the host first, every entry named when there is a target.
+fn entries<'a>(checks: &'a [Check], targets: &'a [Target]) -> Vec<(Option<&'a str>, &'a Check)> {
+    let mut entries = Vec::new();
+    if targets.is_empty() {
+        entries.extend(sorted(checks).into_iter().map(|c| (None, c)));
+    } else {
+        entries.extend(sorted(checks).into_iter().map(|c| (Some("host"), c)));
+        for (key, _, checks) in targets {
+            entries.extend(sorted(checks).into_iter().map(|c| (Some(*key), c)));
+        }
+    }
+    entries
+}
+
+/// One compact JSON object per check, sorted by rule then subject, for streaming.
+pub fn lint_jsonl(checks: &[Check]) -> String {
+    jsonl(&entries(checks, &[]))
+}
+
+/// [`lint_jsonl`] with each container’s checks after the host’s, every object carrying its `target`.
+pub fn lint_jsonl_targets(_document: &Value, checks: &[Check], targets: &[Target]) -> String {
+    jsonl(&entries(checks, targets))
+}
+
+fn jsonl(entries: &[(Option<&str>, &Check)]) -> String {
+    let mut out = String::new();
+    for (target, check) in entries {
+        let mut value = serde_json::to_value(check).unwrap_or_default();
+        if let Some(target) = target {
+            value["target"] = json!(target);
+        }
+        let _ = writeln!(out, "{value}");
+    }
+    out
+}
+
+/// `text` as a TAP test description: control characters as spaces, `\` and `#` escaped.
+fn tap_description(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\\' => "\\\\".to_owned(),
+            '#' => "\\#".to_owned(),
+            c if c.is_control() => " ".to_owned(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// A failure’s YAML diagnostic block, indented as TAP asks.
+fn tap_yaml(check: &Check) -> String {
+    let mut map = serde_json::Map::new();
+    if let Some(message) = &check.message {
+        map.insert("message".to_owned(), json!(message));
+    }
+    if let Some(severity) = check.severity {
+        map.insert("severity".to_owned(), json!(name(severity)));
+    }
+    if let Some(score) = check.score {
+        map.insert("score".to_owned(), json!(score));
+    }
+    if let Some(fix) = &check.fix {
+        map.insert("fix".to_owned(), json!(fix.text()));
+    }
+    if let Some(docs) = &check.docs {
+        map.insert("docs".to_owned(), json!(docs));
+    }
+    let yaml = serde_saphyr::to_string(&Value::Object(map)).unwrap_or_default();
+    let mut out = String::from("  ---\n");
+    for line in yaml.lines() {
+        out.push_str("  ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str("  ...\n");
+    out
+}
+
+/// One TAP test line, and for a failure its YAML diagnostic block.
+fn tap_case(number: usize, check: &Check, target: Option<&str>) -> String {
+    let label = match check.subject.is_empty() {
+        true => check.rule.clone(),
+        false => format!("{}: {}", check.rule, check.subject_label()),
+    };
+    let label = match target {
+        Some(target) => format!("[{target}] {label}"),
+        None => label,
+    };
+    let label = tap_description(&label);
+    let (ok, directive): (bool, Option<String>) = match check.outcome {
+        Outcome::Pass => (true, None),
+        Outcome::Fail if check.is_failing() => (false, None),
+        Outcome::Fail => (
+            true,
+            Some(check.waiver.as_ref().map_or_else(
+                || "waived".to_owned(),
+                |w| format!("waived until {}: {}", w.until, w.reason),
+            )),
+        ),
+        Outcome::Unknown => (
+            true,
+            Some(format!(
+                "unknown: {}",
+                check.reason.as_deref().unwrap_or("the fact is absent")
+            )),
+        ),
+        Outcome::Skip => (
+            true,
+            Some(format!(
+                "not run: {}",
+                check.reason.as_deref().unwrap_or_default()
+            )),
+        ),
+        Outcome::NotApplicable => (
+            true,
+            Some(format!(
+                "not applicable: {}",
+                check.reason.as_deref().unwrap_or_default()
+            )),
+        ),
+        Outcome::Conflict => (
+            true,
+            Some(format!(
+                "conflict: {}",
+                check.reason.as_deref().unwrap_or_default()
+            )),
+        ),
+        Outcome::Manual => (
+            true,
+            Some(format!(
+                "manual: {}",
+                check.title.as_deref().unwrap_or_default()
+            )),
+        ),
+    };
+    let mut out = match (ok, &directive) {
+        (true, Some(reason)) => {
+            format!("ok {number} - {label} # SKIP {}\n", tap_description(reason))
+        }
+        (true, None) => format!("ok {number} - {label}\n"),
+        (false, _) => format!("not ok {number} - {label}\n"),
+    };
+    if !ok {
+        out.push_str(&tap_yaml(check));
+    }
+    out
+}
+
+fn tap(entries: &[(Option<&str>, &Check)]) -> String {
+    let mut out = format!("TAP version 14\n1..{}\n", entries.len());
+    for (i, (target, check)) in entries.iter().enumerate() {
+        out.push_str(&tap_case(i + 1, check, *target));
+    }
+    out
+}
+
+/// The run as TAP 14, one test per check, a failure with a YAML diagnostic block.
+pub fn lint_tap(checks: &[Check]) -> String {
+    tap(&entries(checks, &[]))
+}
+
+/// [`lint_tap`] with each container’s checks after the host’s, every test named by its target.
+pub fn lint_tap_targets(_document: &Value, checks: &[Check], targets: &[Target]) -> String {
+    tap(&entries(checks, targets))
+}
+
+/// The nagios status of `checks`: CRITICAL for a failing error, WARNING for any other failure, UNKNOWN when nothing failed but a check is unknown, else OK.
+pub fn nagios(checks: &[&Check]) -> (u8, &'static str) {
+    let failing = |severity: Option<Severity>| {
+        checks
+            .iter()
+            .any(|c| c.is_failing() && c.severity == severity)
+    };
+    if failing(Some(Severity::Error)) {
+        (2, "CRITICAL")
+    } else if checks.iter().any(|c| c.is_failing()) {
+        (1, "WARNING")
+    } else if checks.iter().any(|c| c.outcome == Outcome::Unknown) {
+        (3, "UNKNOWN")
+    } else {
+        (0, "OK")
+    }
+}
+
+/// One nagios status line, its counts as perfdata.
+pub fn lint_nagios(checks: &[&Check]) -> String {
+    let (_, status) = nagios(checks);
+    let count = |o: Outcome| checks.iter().filter(|c| c.outcome == o).count();
+    let waived = checks
+        .iter()
+        .filter(|c| c.outcome == Outcome::Fail && !c.is_failing())
+        .count();
+    let failing = checks.iter().filter(|c| c.is_failing()).count();
+    let perfdata = format!(
+        "pass={} fail={} waived={waived} unknown={} skip={} not-applicable={} manual={} conflict={}",
+        count(Outcome::Pass),
+        count(Outcome::Fail) - waived,
+        count(Outcome::Unknown),
+        count(Outcome::Skip),
+        count(Outcome::NotApplicable),
+        count(Outcome::Manual),
+        count(Outcome::Conflict)
+    );
+    format!(
+        "SYSTEMLINT {status} - {failing} failing of {} checks | {perfdata}\n",
+        checks.len()
     )
 }
 
@@ -2237,8 +2450,11 @@ pub fn lint_textfile(document: &Value, checks: &[Check]) -> String {
 pub enum Format {
     Human,
     Json,
+    Jsonl,
     Junit,
+    Nagios,
     Sarif,
+    Tap,
     Textfile,
 }
 

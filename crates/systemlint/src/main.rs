@@ -1375,6 +1375,10 @@ fn lint(
         let human = |doc: &Value, checks: &[judge::Check], left_out: usize| {
             report::lint_human(doc, checks, left_out, quiet, look.verbose, on, arrange)
         };
+        let every: Vec<&judge::Check> = checks
+            .iter()
+            .chain(judged.iter().flat_map(|(_, _, c)| c))
+            .collect();
         let text = match format {
             Format::Human if plain => others.iter().fold(
                 report::lint_plain(&document, &checks, quiet, arrange),
@@ -1395,14 +1399,13 @@ fn lint(
                 arrange,
             ),
             Format::Json => report::lint_json_targets(&document, &checks, &others),
+            Format::Jsonl => report::lint_jsonl_targets(&document, &checks, &others),
             Format::Junit => report::lint_junit_targets(&document, &checks, &others),
+            Format::Nagios => report::lint_nagios(&every),
             Format::Sarif => report::lint_sarif_targets(&document, &checks, &others),
+            Format::Tap => report::lint_tap_targets(&document, &checks, &others),
             Format::Textfile => report::lint_textfile_targets(&document, &checks, &others),
         };
-        let every: Vec<&judge::Check> = checks
-            .iter()
-            .chain(judged.iter().flat_map(|(_, _, c)| c))
-            .collect();
         if format == Format::Human
             && output.is_none_or(|p| p == Path::new("-"))
             && NOTED.load(std::sync::atomic::Ordering::Relaxed)
@@ -1411,7 +1414,7 @@ fn lint(
         }
         let mode = match format {
             Format::Textfile => 0o644,
-            Format::Human | Format::Json | Format::Junit | Format::Sarif => 0o600,
+            _ => 0o600,
         };
         document::write(output.unwrap_or(Path::new("-")), &text, mode).map_err(|error| {
             eprintln!("{error}");
@@ -1427,7 +1430,13 @@ fn lint(
         let reached = std::iter::once(checks.as_slice())
             .chain(judged.iter().map(|(_, _, c)| c.as_slice()))
             .any(|c| fail_on.reached(c));
-        let failed = u8::from(reached) * EXIT_FAIL;
+        let failed = match format {
+            Format::Nagios => match report::nagios(&every).0 {
+                0 if !trusted => 3,
+                code => code,
+            },
+            _ => u8::from(reached) * EXIT_FAIL,
+        };
         log::debug!("check exits on {failed} at {fail_on:?}, trusted {trusted}");
         Ok(if failed != 0 {
             failed

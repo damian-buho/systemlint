@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Outputs: SARIF and Prometheus metrics
 
-`systemlint check` prints a human report by default. Three more formats feed
+`systemlint check` prints a human report by default. More formats feed
 other tools, and `--output PATH` (`SYSTEMLINT_OUTPUT`, the flag winning)
 writes any format to a file through a temporary sibling and a rename, so a
 reader never sees half a report. `--output -` prints to stdout. A new file is
@@ -55,6 +55,36 @@ rule, then subject. A failing check carries its message and fix in a
 `conflict` or a `manual` rule is a `<skipped>` with its reason; a pass is an
 empty case. Each container gets its own `<testsuite>`, named by its key, under
 one `<testsuites>` that sums them.
+
+## TAP
+
+`--format tap` writes TAP 14, which a CI test tab or `prove` reads as one test
+per check, numbered and planned. A pass is `ok N - rule: subject`; a waived,
+unknown, skipped, not-applicable, conflict or manual check is `ok` with a
+`# SKIP` directive and its reason; a failure is `not ok`, followed by an
+indented YAML block with its message, severity, score, fix and docs.
+
+## Nagios
+
+`--format nagios` writes one status line for a monitoring system, its counts as
+perfdata after `|`:
+
+```console
+SYSTEMLINT WARNING - 1 failing of 515 checks | pass=0 fail=1 waived=0 unknown=365 …
+```
+
+The status and exit code are `OK` 0, `WARNING` 1, `CRITICAL` 2 or `UNKNOWN` 3
+by the worst check: a failing error is `CRITICAL`, any other failure `WARNING`,
+and with no failure an unknown check makes it `UNKNOWN`. This exit code
+replaces check’s own (0 clean, 1 at `--fail-on`, 4 a refused plugin) when
+`--format nagios` is chosen, so `--fail-on` does not change it; a run whose
+plugins were refused is `UNKNOWN` instead of `OK`.
+
+## JSON lines
+
+`--format jsonl` writes one compact JSON object per check, sorted by rule then
+subject, for a streaming reader. With containers, every line carries its
+`target`, `host` for the host, so a reader can tell them apart.
 
 ## SARIF
 

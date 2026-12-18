@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use systemlint::judge::{BaselineState, Check, Outcome, Waived, Waiver, compile, level_of, lint};
 use systemlint::report::{
     Arrange, Colour, FailOn, Rating, Sort, colour, lint_human, lint_human_targets, lint_json,
-    lint_junit, lint_junit_targets, lint_plain, lint_sarif, lint_textfile, rate, weight,
+    lint_jsonl, lint_jsonl_targets, lint_junit, lint_junit_targets, lint_nagios, lint_plain,
+    lint_sarif, lint_tap, lint_tap_targets, lint_textfile, nagios, rate, weight,
 };
 use systemlint::rules::Library;
 
@@ -1767,4 +1768,103 @@ fn junit_puts_each_container_in_its_own_suite() {
         "{out}"
     );
     assert!(out.contains("tests=\"4\" failures=\"2\""), "{out}");
+}
+
+#[test]
+fn jsonl_prints_one_sorted_object_per_check_and_names_every_target() {
+    let document = facts("root");
+    let checks = run(JUNIT, &document, &[]);
+    let lines: Vec<Value> = lint_jsonl(&checks)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["rule"], "apt/https");
+    assert_eq!(
+        lines[0]["subject"][0],
+        "/etc/apt/sources.list.d/old.sources"
+    );
+    assert_eq!(lines[1]["outcome"], "pass");
+    let lines: Vec<Value> =
+        lint_jsonl_targets(&document, &checks, &[("ci/runner", &document, &checks)])
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0]["target"], "host");
+    assert_eq!(lines[3]["target"], "ci/runner");
+}
+
+#[test]
+fn tap_numbers_each_check_with_a_directive_or_a_yaml_block() {
+    let document = facts("root");
+    let checks = run(JUNIT, &document, &[]);
+    let out = lint_tap(&checks);
+    assert!(
+        out.starts_with("TAP version 14\n1..2\nnot ok 1 - apt/https: /etc/apt/sources.list.d/old.sources\n  ---\n"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("ok 2 - apt/https: /etc/apt/sources.list.d/ubuntu.sources\n"),
+        "{out}"
+    );
+    let block: String = out
+        .lines()
+        .skip_while(|l| !l.starts_with("not ok"))
+        .skip(1)
+        .take_while(|l| *l != "  ...")
+        .map(|l| l.strip_prefix("  ").unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let diagnostic: Value = systemlint::yaml::from_str(&block).unwrap();
+    assert_eq!(diagnostic["severity"], "warning");
+    assert_eq!(diagnostic["fix"], "switch the source to “https://”");
+
+    let document = json!({"meta": {}});
+    let checks = run("fact: nothing.here\nexpect: {const: 1}\n", &document, &[]);
+    let out = lint_tap(&checks);
+    assert!(out.contains("ok 1 - apt/https # SKIP unknown: "), "{out}");
+
+    let out = lint_tap_targets(
+        &facts("root"),
+        &run(JUNIT, &facts("root"), &[]),
+        &[(
+            "ci/runner",
+            &facts("root"),
+            &run(JUNIT, &facts("root"), &[]),
+        )],
+    );
+    assert!(out.contains("[host] apt/https: "), "{out}");
+    assert!(out.contains("[ci/runner] apt/https: "), "{out}");
+}
+
+#[test]
+fn nagios_answers_the_worst_level_and_counts_perfdata() {
+    let document = facts("root");
+    let checks = run(JUNIT, &document, &[]);
+    let refs: Vec<&Check> = checks.iter().collect();
+    assert_eq!(nagios(&refs), (1, "WARNING"));
+    let line = lint_nagios(&refs);
+    assert!(
+        line.starts_with("SYSTEMLINT WARNING - 1 failing of 2 checks | "),
+        "{line}"
+    );
+    assert!(line.contains("pass=1 fail=1 waived=0"), "{line}");
+
+    let errors = run(
+        "fact: apt.sources.*.uri\nexpect: {const: 1}\nseverity: error\n",
+        &document,
+        &[],
+    );
+    let refs: Vec<&Check> = errors.iter().collect();
+    assert_eq!(nagios(&refs), (2, "CRITICAL"));
+
+    let unknown = run(
+        "fact: nothing.here\nexpect: {const: 1}\n",
+        &json!({"meta": {}}),
+        &[],
+    );
+    let refs: Vec<&Check> = unknown.iter().collect();
+    assert_eq!(nagios(&refs), (3, "UNKNOWN"));
+    assert_eq!(nagios(&[]), (0, "OK"));
 }
