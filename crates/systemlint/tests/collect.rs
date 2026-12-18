@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use systemlint::collect::{
-    HashKey, Named, Options, REDACTED, SCHEMA, Target, base64, collect, collect_reporting, epoch,
-    inputs, read_partial, rfc3339,
+    HashKey, Named, Options, REDACTED, SCHEMA, Target, base64, collect, collect_reporting,
+    collect_touching, epoch, inputs, read_partial, rfc3339,
 };
 use systemlint::collector::Collector;
 use systemlint::discovery::Plugin;
@@ -349,6 +349,24 @@ fn options(live: bool) -> Options {
 
 fn collector(yaml: &str) -> Collector {
     Collector::parse(yaml).unwrap()
+}
+
+#[test]
+fn a_query_touches_only_the_collectors_it_names_and_what_they_need() {
+    let apt = collector("id: apt\nparse: {plugin: echo, op: parse}\ninto: apt.sources\n");
+    let base = collector("id: base\nparse: {plugin: base, op: release}\ninto: os.release\n");
+    let derive = collector("id: derive\nparse: {plugin: derive, op: codename}\ninto: derived\n");
+    let sshd = collector("id: sshd\nparse: {plugin: echo, op: parse}\ninto: sshd.global\n");
+    let doc = collect_touching(
+        &[apt, base, derive, sshd],
+        &plugins(),
+        &options(false),
+        "derived",
+    );
+    assert_eq!(doc["collectors"]["base"]["status"], "ok", "{doc}");
+    assert_eq!(doc["collectors"]["derive"]["status"], "ok", "{doc}");
+    assert!(doc["collectors"].get("apt").is_none(), "{doc}");
+    assert!(doc["collectors"].get("sshd").is_none(), "{doc}");
 }
 
 #[test]

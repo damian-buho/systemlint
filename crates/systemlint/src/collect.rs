@@ -139,7 +139,7 @@ impl HashKey {
 
 /// The facts document: `meta`, `collectors.<id>` outcomes, and every fact at the top level.
 pub fn collect(collectors: &[Collector], plugins: &[Plugin], options: &Options) -> Value {
-    collect_reporting(collectors, plugins, options, &mut |_, _, _| {})
+    collecting(collectors, plugins, options, None, &mut |_, _, _| {})
 }
 
 /// Like [`collect`], calling `progress` with the number done, the number to run and the id before each collector runs.
@@ -147,6 +147,27 @@ pub fn collect_reporting(
     collectors: &[Collector],
     plugins: &[Plugin],
     options: &Options,
+    progress: &mut dyn FnMut(usize, usize, &str),
+) -> Value {
+    collecting(collectors, plugins, options, None, progress)
+}
+
+/// Like [`collect`], running only the collectors whose facts `at` touches, and what they need or read from.
+pub fn collect_touching(
+    collectors: &[Collector],
+    plugins: &[Plugin],
+    options: &Options,
+    at: &str,
+) -> Value {
+    collecting(collectors, plugins, options, Some(at), &mut |_, _, _| {})
+}
+
+/// The collection itself: every collector, or only those a query prefix `only` touches.
+fn collecting(
+    collectors: &[Collector],
+    plugins: &[Plugin],
+    options: &Options,
+    only: Option<&str>,
     progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Value {
     let now = rfc3339(options.now);
@@ -237,6 +258,21 @@ pub fn collect_reporting(
                 outcomes.insert(collector.id.clone(), error(reason));
             }
         }
+    }
+    if let Some(at) = only {
+        let needs: BTreeMap<usize, Vec<String>> =
+            planned.iter().map(|(i, _, n)| (*i, n.clone())).collect();
+        let kept = touching(at, collectors, &needs);
+        log::debug!(
+            "query {at:?} touches {} of {} collectors",
+            kept.len(),
+            collectors.len()
+        );
+        planned.retain(|(i, _, _)| kept.contains(i));
+        let names: BTreeSet<&str> = planned.iter().map(|(_, p, _)| p.name.as_str()).collect();
+        versions.retain(|name, _| names.contains(name.as_str()));
+        let ids: BTreeSet<&str> = kept.iter().map(|i| collectors[*i].id.as_str()).collect();
+        outcomes.retain(|id, _| ids.contains(id.as_str()));
     }
     let (total, jobs) = (planned.len(), options.jobs.clamp(1, MAX_CHILDREN));
     log::debug!("running {total} collectors, {jobs} at a time");
@@ -379,6 +415,54 @@ pub fn collect_reporting(
     facts.insert("meta".to_owned(), meta);
     facts.insert("collectors".to_owned(), Value::Object(outcomes));
     Value::Object(facts)
+}
+
+/// The indices of the collectors a query at `at` touches: those producing under it, and every collector they need or read from, in turn.
+fn touching(
+    at: &str,
+    collectors: &[Collector],
+    needs: &BTreeMap<usize, Vec<String>>,
+) -> BTreeSet<usize> {
+    if at.is_empty()
+        || ["meta", "collectors", "targets"]
+            .iter()
+            .any(|root| overlaps(root, at))
+    {
+        return (0..collectors.len()).collect();
+    }
+    let mut kept: BTreeSet<usize> = collectors
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| overlaps(&c.into, at))
+        .map(|(i, _)| i)
+        .collect();
+    loop {
+        let mut added = Vec::new();
+        for &i in &kept {
+            let wanted: Vec<String> = needs
+                .get(&i)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .chain(collectors[i].read.named().map(prefix))
+                .collect();
+            for want in &wanted {
+                added.extend(
+                    collectors
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, c)| *j != i && !kept.contains(j) && overlaps(&c.into, want))
+                        .map(|(j, _)| j),
+                );
+            }
+        }
+        added.sort_unstable();
+        added.dedup();
+        if added.is_empty() {
+            return kept;
+        }
+        kept.extend(added);
+    }
 }
 
 /// Records how `collector` finished in `outcomes`, a refused read as `skipped` for want of a privilege.
@@ -1343,4 +1427,84 @@ pub fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use crate::collector::{Parse, Read};
+
+    use super::{Collector, touching};
+
+    fn collector(id: &str, into: &str) -> Collector {
+        Collector {
+            id: id.to_owned(),
+            read: Read::default(),
+            parse: Parse {
+                plugin: "formats".to_owned(),
+                op: "kv".to_owned(),
+                with: serde_json::Map::new(),
+                text: Vec::new(),
+                tree: Vec::new(),
+            },
+            into: into.to_owned(),
+            live: false,
+            privileged: false,
+            secret: false,
+            partial: false,
+            network: false,
+            containers: false,
+            host: false,
+            ttl: None,
+            inline: false,
+        }
+    }
+
+    #[test]
+    fn a_query_keeps_what_it_touches_and_what_that_needs() {
+        let mut collectors = vec![
+            collector("apt-sources", "apt.sources"),
+            collector("os-release", "os.release"),
+            collector("sshd", "sshd.global"),
+            collector("accounts", "accounts.passwd"),
+            collector("apt-lists", "apt.lists"),
+        ];
+        collectors[0].read.files_from = vec!["apt.lists".to_owned()];
+        let needs = BTreeMap::from([
+            (0, vec!["os.release".to_owned()]),
+            (2, vec!["accounts.passwd".to_owned()]),
+        ]);
+        assert_eq!(
+            touching("apt.sources", &collectors, &needs),
+            BTreeSet::from([0, 1, 4])
+        );
+        assert_eq!(
+            touching("sshd.global.Match", &collectors, &needs),
+            BTreeSet::from([2, 3])
+        );
+    }
+
+    #[test]
+    fn a_query_keeps_everything_for_the_document_roots_or_no_prefix() {
+        let collectors = vec![collector("a", "apt.sources"), collector("b", "sshd.global")];
+        for at in [
+            "",
+            "meta",
+            "collectors.apt-sources.status",
+            "targets.ci/runner",
+        ] {
+            assert_eq!(
+                touching(at, &collectors, &BTreeMap::new()),
+                BTreeSet::from([0, 1]),
+                "{at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_query_nothing_produces_keeps_nothing() {
+        let collectors = vec![collector("a", "apt.sources")];
+        assert!(touching("nope.at.all", &collectors, &BTreeMap::new()).is_empty());
+    }
 }

@@ -1236,6 +1236,71 @@ fn facts_diff_exits_2_for_two_stdins_and_6_for_an_unreadable_document() {
 }
 
 #[test]
+fn facts_query_binds_each_star_and_exits_1_when_nothing_matches() {
+    let dir = base("facts-query");
+    let document = dir.join("facts.yaml");
+    std::fs::write(
+        &document,
+        "meta: {schema: 1}\napt:\n  sources:\n    /etc/apt/sources.list:1: {suites: [jammy]}\n    /etc/apt/sources.list:10: {suites: [jammy-updates]}\nsystemd:\n  state:\n    ssh.service: {active: active}\n",
+    )
+    .unwrap();
+    let document = document.to_str().unwrap();
+    let (code, stdout, stderr) =
+        capture(&dir, &["facts", "query", "apt.sources.*.suites", document]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        stdout,
+        "apt.sources./etc/apt/sources.list:1.suites: [\"jammy\"]\napt.sources./etc/apt/sources.list:10.suites: [\"jammy-updates\"]\n"
+    );
+    let (code, stdout, _) = capture(
+        &dir,
+        &[
+            "facts",
+            "query",
+            "apt.sources.*.suites",
+            document,
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(code, 0);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["apt.sources./etc/apt/sources.list:1.suites"][0],
+        "jammy"
+    );
+    let (code, stdout, _) = capture(
+        &dir,
+        &[
+            "facts",
+            "query",
+            "/systemd/state/ssh.service/active",
+            document,
+        ],
+    );
+    assert_eq!(
+        (code, stdout.as_str()),
+        (0, "systemd.state.ssh.service.active: active\n")
+    );
+    let (code, stdout, _) = capture(&dir, &["facts", "query", "nope.*", document]);
+    assert_eq!((code, stdout.as_str()), (1, ""));
+}
+
+#[test]
+fn facts_query_exits_2_for_a_join_path_and_6_for_an_unreadable_document() {
+    let dir = base("facts-query-errors");
+    let document = dir.join("facts.yaml");
+    std::fs::write(&document, "meta: {schema: 1}\n").unwrap();
+    let document = document.to_str().unwrap();
+    let (code, _, stderr) = capture(&dir, &["facts", "query", "home.{user}.mode", document]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("query cannot do"), "{stderr}");
+    let (code, _, stderr) = capture(&dir, &["facts", "query", "apt", "/nonexistent.yaml"]);
+    assert_eq!(code, 6, "{stderr}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+}
+
+#[test]
 fn check_baseline_marks_findings_and_fail_on_new_fails_only_regressions() {
     let dir = base("check-baseline");
     let config = "check:\n  rulesets:\n    t: {tags: [default], rules: {t/a: {fact: x, expect: {const: 2}, severity: error}, t/b: {fact: y, expect: {const: 2}, severity: error}, t/c: {fact: z, expect: {const: 2}, severity: error}}}\n";

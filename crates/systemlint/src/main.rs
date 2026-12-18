@@ -257,6 +257,21 @@ enum FactsCommand {
         #[arg(long, value_enum, default_value = "text")]
         format: DiffFormat,
     },
+    /// Print the facts a path binds, from a saved document or a live collection
+    #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint facts query apt.sources.*.suites host.facts.yaml\n  sudo systemlint facts query systemd.state.*.active\n  systemlint facts query 'ports.tcp:22' --format json")]
+    #[command(
+        after_help = "A * takes each key at its place, as in a rule’s facts path, so apt.sources.*.suites prints one entry per source; a key holding a dot needs the JSON Pointer form, /systemd/state/ssh.service/active.\nA live collection runs only the collectors the path touches, and never checks containers.\nExit codes: 0 the path bound something, 1 it bound nothing, 2 bad path or arguments, 4 a plugin or collector refused, 5 config, 6 unreadable facts or --root, 7 stdout can’t be written, 70 no random hash key."
+    )]
+    Query {
+        /// The fact path, * taking each key: apt.sources.*.suites
+        #[arg(value_name = "PATH")]
+        path: String,
+        #[command(flatten)]
+        input: Input,
+        /// Output format: plain (path: value), or json and yaml maps of path to value
+        #[arg(long, value_enum, default_value = "plain")]
+        format: QueryFormat,
+    },
 }
 
 /// How `facts diff` prints its changes.
@@ -264,6 +279,14 @@ enum FactsCommand {
 enum DiffFormat {
     Text,
     Json,
+}
+
+/// How `facts query` prints the facts a path binds.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum QueryFormat {
+    Plain,
+    Json,
+    Yaml,
 }
 
 /// What `rules` prints: the catalog, or the pages.
@@ -427,6 +450,11 @@ fn run() -> ExitCode {
             format,
         } => ExitCode::from(match command {
             Some(FactsCommand::Diff { old, new, format }) => compare(&old, &new, format),
+            Some(FactsCommand::Query {
+                path,
+                input,
+                format,
+            }) => query_facts(&config, &path, &input, format, cli.quiet),
             None => facts(
                 &config,
                 root.as_deref(),
@@ -522,6 +550,7 @@ fn gather(
     root: Option<&Path>,
     image_config: Option<PathBuf>,
     quiet: bool,
+    only: Option<&str>,
 ) -> Result<(Value, bool), u8> {
     let (collectors, plugins, refusals) = trail::scoped(trail::DISCOVERY, || {
         let trust = Trust::invoking_user();
@@ -599,14 +628,20 @@ fn gather(
     );
     let started = Instant::now();
     let status = !quiet && !log::log_enabled!(log::Level::Debug) && std::io::stderr().is_terminal();
-    let mut document = collected(
-        &collectors,
-        &plugins,
-        &options,
-        status,
-        &options.root.path().display().to_string(),
-    );
-    if options.containers {
+    let mut document = match only {
+        Some(at) => {
+            log::debug!("query {at:?}: running only the collectors it touches");
+            collect::collect_touching(&collectors, &plugins, &options, at)
+        }
+        None => collected(
+            &collectors,
+            &plugins,
+            &options,
+            status,
+            &options.root.path().display().to_string(),
+        ),
+    };
+    if options.containers && only.is_none() {
         containers(
             &collectors,
             &plugins,
@@ -849,7 +884,7 @@ fn facts(
     format: Option<FactsFormat>,
     quiet: bool,
 ) -> u8 {
-    let (document, trusted) = match gather(config, root, image_config, quiet) {
+    let (document, trusted) = match gather(config, root, image_config, quiet, None) {
         Ok(gathered) => gathered,
         Err(code) => return code,
     };
@@ -921,6 +956,80 @@ fn compare(old: &Path, new: &Path, format: DiffFormat) -> u8 {
     if changes.is_empty() { 0 } else { EXIT_FAIL }
 }
 
+/// Prints the facts a path binds, from a saved document or a collection narrowed to what it touches, answering 1 when it binds none.
+fn query_facts(config: &Config, path: &str, input: &Input, format: QueryFormat, quiet: bool) -> u8 {
+    let prefix = match judge::literal_prefix(path) {
+        Ok(prefix) => prefix,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    let document = match &input.facts {
+        Some(saved) => match trail::scoped(trail::INPUT, || document::load(saved)) {
+            Ok(document) => document,
+            Err(error) => return fail(trail::INPUT, EXIT_INPUT)(error),
+        },
+        None => match gather(
+            config,
+            input.root.as_deref(),
+            input.image_config.clone(),
+            quiet,
+            Some(&prefix),
+        ) {
+            Ok((document, _)) => document,
+            Err(code) => return code,
+        },
+    };
+    let bounds = match judge::query(&document, path) {
+        Ok(bounds) => bounds,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    log::debug!("{} facts bound by {path:?}", bounds.len());
+    let text = match query_text(&bounds, format) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("{error}");
+            return EXIT_OUTPUT;
+        }
+    };
+    if let Err(error) = document::write(Path::new("-"), &text, 0o600) {
+        eprintln!("{error}");
+        return EXIT_OUTPUT;
+    }
+    if bounds.is_empty() { EXIT_FAIL } else { 0 }
+}
+
+/// `bounds` as `plain` lines, or as a json or yaml map of path to value.
+fn query_text(bounds: &[judge::Bound], format: QueryFormat) -> Result<String, String> {
+    use std::fmt::Write as _;
+
+    match format {
+        QueryFormat::Plain => Ok(bounds.iter().fold(String::new(), |mut out, bound| {
+            let value = match &bound.value {
+                Value::String(text) if !text.chars().any(char::is_control) => text.clone(),
+                value => value.to_string(),
+            };
+            let _ = writeln!(out, "{}: {value}", bound.path);
+            out
+        })),
+        QueryFormat::Json | QueryFormat::Yaml => {
+            let map: std::collections::BTreeMap<&str, &Value> =
+                bounds.iter().map(|b| (b.path.as_str(), &b.value)).collect();
+            match format {
+                QueryFormat::Json => serde_json::to_string_pretty(&map)
+                    .map(|text| text + "\n")
+                    .map_err(|e| format!("can’t encode the facts as JSON: {e}")),
+                _ => serde_saphyr::to_string(&map)
+                    .map_err(|e| format!("can’t encode the facts as YAML: {e}")),
+            }
+        }
+    }
+}
+
 fn facts_for(config: &Config, input: &Input, quiet: bool) -> Result<(Value, bool), u8> {
     match &input.facts {
         Some(path) => trail::scoped(trail::INPUT, || document::load(path))
@@ -931,6 +1040,7 @@ fn facts_for(config: &Config, input: &Input, quiet: bool) -> Result<(Value, bool
             input.root.as_deref(),
             input.image_config.clone(),
             quiet,
+            None,
         ),
     }
 }
@@ -1303,7 +1413,7 @@ fn fix(config: &Config, root: Option<&Path>, selection: &Selection, ask: Ask, qu
         } else {
             compiled(&library, selection, config)?
         };
-        let (document, trusted) = gather(config, root, None, quiet)?;
+        let (document, trusted) = gather(config, root, None, quiet, None)?;
         let systemlint::fix::Plan { changes, kept } = systemlint::fix::plan(
             &judge::lint(
                 &document,

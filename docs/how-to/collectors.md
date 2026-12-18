@@ -283,6 +283,17 @@ is walked key by key, while an added or removed subtree is one line at its root 
 an array is judged whole. OLD or NEW may be `-` for stdin, not both. It exits 0 when
 the documents agree and 1 when they differ, so a pipeline can gate on it.
 
+`systemlint facts query PATH [FACTS]` prints what a rule path binds, one
+`path: value` line each: a `*` takes each key at its place, so
+`apt.sources.*.suites` prints every source’s suites and `systemd.state.*.active`
+every unit’s state. A key holding a dot needs the JSON Pointer form
+(`/systemd/state/ssh.service/active`). `--format json` or `yaml` prints one map of
+path to value instead. Without FACTS it collects now, running only the collectors
+the path touches and what they need, and never checks containers; FACTS, or `-`
+for stdin, reads a saved document. It exits 0 when the path bound something, 1
+when it bound nothing, and 2 for a path with a `{path}` segment, which a query has
+no subject to read another fact from.
+
 ## Containers
 
 `check --containers` (or `collect.containers: true`) judges the host, then

@@ -351,6 +351,60 @@ fn subjects(document: &Value, path: &[Segment]) -> Option<Vec<Vec<String>>> {
     walk(document, document, prefix, &[], Vec::new(), &mut found).then_some(found)
 }
 
+/// One fact a query path binds: the concrete dotted path and the value there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub path: String,
+    pub value: Value,
+}
+
+/// Every binding of the rule fact path `text` in `document`, a `*` taking each key in turn.
+///
+/// A `{path}` or `{~path}` segment is refused: a query has no subject to read another fact from.
+pub fn query(document: &Value, text: &str) -> Result<Vec<Bound>, String> {
+    let path = parse_path(text)?;
+    if joins(&path) {
+        return Err(format!(
+            "fact path {text:?} reads a key from another fact, which a query cannot do; name a key or *"
+        ));
+    }
+    let Some(found) = subjects(document, &path) else {
+        return Ok(Vec::new());
+    };
+    let mut bounds = Vec::new();
+    for bound in found {
+        let keys = concrete(&path, &bound);
+        let Some(value) = get(document, &keys) else {
+            log::trace!("{} is absent", keys.join("."));
+            continue;
+        };
+        bounds.push(Bound {
+            path: keys.join("."),
+            value: value.clone(),
+        });
+    }
+    Ok(bounds)
+}
+
+/// The literal part of `text` before its first `*`, for narrowing a collection to what a query touches.
+pub fn literal_prefix(text: &str) -> Result<String, String> {
+    let path = parse_path(text)?;
+    if joins(&path) {
+        return Err(format!(
+            "fact path {text:?} reads a key from another fact, which a query cannot do; name a key or *"
+        ));
+    }
+    Ok(path
+        .iter()
+        .take_while(|s| **s != Segment::Star)
+        .filter_map(|s| match s {
+            Segment::Key(key) => Some(key.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("."))
+}
+
 /// A key as its text runs and number runs, so `sources.list:3` sorts before `sources.list:14` and `1.1.2` before `1.1.10`.
 pub fn natural(key: &str) -> Vec<(String, u64)> {
     let mut parts = Vec::new();
@@ -1811,4 +1865,89 @@ pub fn valid_day(day: &str) -> bool {
         && b.iter()
             .enumerate()
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Bound, literal_prefix, query};
+
+    #[test]
+    fn query_binds_each_star_key_in_natural_order() {
+        let document = json!({
+            "apt": {"sources": {
+                "/etc/apt/sources.list:10": {"suites": ["jammy-updates"]},
+                "/etc/apt/sources.list:1": {"suites": ["jammy"]}
+            }}
+        });
+        assert_eq!(
+            query(&document, "apt.sources.*.suites").unwrap(),
+            vec![
+                Bound {
+                    path: "apt.sources./etc/apt/sources.list:1.suites".into(),
+                    value: json!(["jammy"])
+                },
+                Bound {
+                    path: "apt.sources./etc/apt/sources.list:10.suites".into(),
+                    value: json!(["jammy-updates"])
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn query_of_a_path_without_a_star_is_one_binding() {
+        let document = json!({"systemd": {"state": {"ssh.service": {"active": "active"}}}});
+        assert_eq!(
+            query(&document, "/systemd/state/ssh.service/active").unwrap(),
+            vec![Bound {
+                path: "systemd.state.ssh.service.active".into(),
+                value: json!("active")
+            }]
+        );
+        assert!(
+            query(&document, "systemd.state.ssh.service.active")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn query_walks_array_indices() {
+        let document = json!({"a": [{"b": 1}, {"b": 2}]});
+        let paths: Vec<String> = query(&document, "a.*.b")
+            .unwrap()
+            .into_iter()
+            .map(|b| b.path)
+            .collect();
+        assert_eq!(paths, ["a.0.b", "a.1.b"]);
+    }
+
+    #[test]
+    fn query_of_an_absent_path_binds_nothing() {
+        let document = json!({"apt": {"sources": {}}});
+        assert!(query(&document, "apt.sources.*.suites").unwrap().is_empty());
+        assert!(query(&document, "nothing.at.all").unwrap().is_empty());
+    }
+
+    #[test]
+    fn query_refuses_a_path_reading_another_fact() {
+        let error = query(&json!({}), "home.{user}.mode").unwrap_err();
+        assert!(error.contains("query cannot do"), "{error}");
+        assert!(query(&json!({}), "logs.{~path}").is_err());
+    }
+
+    #[test]
+    fn literal_prefix_stops_at_the_first_star() {
+        assert_eq!(
+            literal_prefix("apt.sources.*.suites").unwrap(),
+            "apt.sources"
+        );
+        assert_eq!(
+            literal_prefix("apt.sources./etc/a.list:1.suites").unwrap(),
+            "apt.sources./etc/a.list:1.suites"
+        );
+        assert_eq!(literal_prefix("*").unwrap(), "");
+    }
 }
