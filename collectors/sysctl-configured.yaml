@@ -9,5 +9,5 @@ read:
   files: [/etc/sysctl.d/*.conf, /run/sysctl.d/*.conf, /usr/local/lib/sysctl.d/*.conf, /usr/lib/sysctl.d/*.conf, /lib/sysctl.d/*.conf, /etc/sysctl.conf]
   order: drop-in
 parse:
-  - {plugin: formats, op: kv, with: {comments: ["#", ";"], repeat: last, swap: /., strip: "-", collapse: true}}
+  - {plugin: formats, op: kv, with: {comments: ["#", ";"], repeat: last, swap: /., strip: "-", collapse: true, lists: ","}}
 into: sysctl.configured

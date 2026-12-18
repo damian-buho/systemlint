@@ -7234,6 +7234,15 @@ org:
               - iso
               - nist
             title: sudo is not installed
+          - id: sysctl/config-glob-not-applied
+            ruleset: sysctl
+            score: 3.5
+            severity: warning
+            tags:
+              - default
+              - sysctl
+              - stability
+            title: A glob in sysctl.d does not hold for every key it matches
           - id: sysctl/config-not-applied
             ruleset: sysctl
             score: 3.5

@@ -9,5 +9,5 @@ live: true
 read:
   exec: [/usr/sbin/sysctl, -a]
 parse:
-  - {plugin: formats, op: kv, with: {comments: ["#", ";"], repeat: last, collapse: true}}
+  - {plugin: formats, op: kv, with: {comments: ["#", ";"], repeat: last, collapse: true, lists: ","}}
 into: sysctl.runtime

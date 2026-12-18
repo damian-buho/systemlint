@@ -4,6 +4,8 @@
 
 //! The `kv` family: one key and its value per line.
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use systemlint_protocol::{Diagnostic, Input, Reply, Result};
@@ -37,6 +39,8 @@ struct Options {
     negate: Option<String>,
     #[serde(default)]
     collapse: bool,
+    #[serde(default)]
+    lists: String,
 }
 
 fn equals() -> String {
@@ -119,15 +123,22 @@ pub fn kv(inputs: &[Input], with: &Map<String, Value>) -> Result<Reply> {
                     diagnose("a value with no key".to_owned());
                     continue;
                 }
-                let value = value.trim();
-                let collapsed;
-                let value = match options.collapse && !value.starts_with(['"', '\'']) {
-                    true => {
-                        collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
-                        collapsed.as_str()
+                let mut value = Cow::Borrowed(value.trim());
+                if !value.starts_with(['"', '\'']) {
+                    if options.collapse {
+                        value = Cow::Owned(value.split_whitespace().collect::<Vec<_>>().join(" "));
                     }
-                    false => value,
-                };
+                    for separator in options.lists.chars() {
+                        value = Cow::Owned(
+                            value
+                                .split(separator)
+                                .map(str::trim)
+                                .collect::<Vec<_>>()
+                                .join(&separator.to_string()),
+                        );
+                    }
+                }
+                let value = value.as_ref();
                 let typed = match unquote(value) {
                     Ok(text) if value.starts_with(['"', '\'']) => Value::from(text),
                     Ok(_) if options.records.is_some() => scalar(&unescape(value)),
@@ -293,13 +304,17 @@ mod tests {
         let reply = run(
             &[file(
                 "/etc/sysctl.d/50-default.conf",
-                "net.ipv4.tcp_rmem = 4096\t131072  6291456\nkernel.domainname = \"a  b\"\n",
+                "net.ipv4.tcp_rmem = 4096\t131072  6291456\nnet.ipv4.ip_local_reserved_ports = 22, 8000-8080\nkernel.domainname = \"a  b, c\"\n",
             )],
-            json!({"collapse": true}),
+            json!({"collapse": true, "lists": ","}),
         );
         assert_eq!(
             json!(reply.facts),
-            json!({"net.ipv4.tcp_rmem": "4096 131072 6291456", "kernel.domainname": "a  b"})
+            json!({
+                "net.ipv4.tcp_rmem": "4096 131072 6291456",
+                "net.ipv4.ip_local_reserved_ports": "22,8000-8080",
+                "kernel.domainname": "a  b, c",
+            })
         );
     }
 

@@ -518,6 +518,7 @@ typed.
 | `records` | the character that splits a line into several key and value records, outside `"…"` and unless escaped by a backslash; a bare value is then unescaped |
 | `negate` | a record with no separator is a flag: `true`, or `false` behind this prefix (`!authenticate`) |
 | `collapse` | `true` folds each run of whitespace in a bare value to one space, so a command’s tabs equal a file’s spaces [default: false] |
+| `lists` | characters whose surrounding blanks are dropped from a bare value, such as a comma-separated list’s `,` |
 
 Kernel parameters from `sysctl -a`, or from the sysctl.d files in
 systemd-sysctl’s order when it cannot run:

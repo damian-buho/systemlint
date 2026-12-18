@@ -8,6 +8,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use ::cel::common::types::{CelBool, CelString, STRING_TYPE};
+use ::cel::common::value::CowVal;
 use ::cel::objects::{Key, Map as CelMap};
 use ::cel::{Context, Env, Program, RuntimeOptions, Value as Cel};
 use jsonschema::paths::Location;
@@ -50,14 +52,44 @@ thread_local! {
     static SCOPE: RefCell<Scope> = const { RefCell::new(Scope { facts: None, bound: Cel::Null, unknown: None }) };
 }
 
-/// The one environment every expression compiles and runs in: the standard library under the iteration budget.
+/// The one environment every expression compiles and runs in: the standard library under the iteration budget, plus `glob`.
 fn env() -> &'static Arc<Env> {
     static ENV: OnceLock<Arc<Env>> = OnceLock::new();
     ENV.get_or_init(|| {
         let mut env = Env::stdlib();
         env.set_options(RuntimeOptions::default().with_max_iterations(MAX_ITERATIONS));
+        env.add_overload_with(
+            "glob",
+            "glob_string_string",
+            vec![STRING_TYPE, STRING_TYPE],
+            |args| {
+                let pattern = args[0]
+                    .downcast_ref::<CelString>()
+                    .expect("glob takes a pattern");
+                let key = args[1]
+                    .downcast_ref::<CelString>()
+                    .expect("glob takes a key");
+                Ok(CowVal::owned(CelBool::from(glob(
+                    pattern.inner(),
+                    key.inner(),
+                ))))
+            },
+        )
+        .expect("glob is declared once");
         Arc::new(env)
     })
+}
+
+/// Whether `pattern`, a dotted key whose components may hold `*` or `?`, names `key`.
+fn glob(pattern: &str, key: &str) -> bool {
+    let (mut pattern, mut key) = (pattern.split('.'), key.split('.'));
+    loop {
+        match (pattern.next(), key.next()) {
+            (None, None) => return true,
+            (Some(p), Some(k)) if crate::source::wildcard(p, k) => {}
+            _ => return false,
+        }
+    }
 }
 
 /// Runs `f` with `document` as every expression’s `facts`.

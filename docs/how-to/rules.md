@@ -237,6 +237,10 @@ expect: {x-cel: "self < facts.sysctl.settings.vm.dirty_ratio"}
 | `vars` | the ruleset’s vars, typed; `${…}` is never filled inside an expression |
 | `bound` | the keys the rule’s `*`s bound, in order: `bound[0]` |
 
+`glob(pattern, key)` matches a dotted key against a pattern whose `*` and `?`
+stand within one dot component, as systemd-sysctl expands one:
+`glob('net.ipv4.conf.*.rp_filter', 'net.ipv4.conf.all.rp_filter')`.
+
 A JSON integer is a CEL `int`, a fraction a `double`, and CEL never mixes the
 two: `double(self) * 0.9` compares with a share, `self * 2` with an integer.
 An expression that cannot decide (a missing key, a value of the wrong type, a

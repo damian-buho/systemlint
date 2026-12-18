@@ -5,11 +5,11 @@
 description: Kernel settings a sysctl.d file asks for that the running kernel does not hold
 topic: Boot and kernel
 tags: [default]
+when: {collectors.sysctl-runtime.status: {not: {const: skipped}}}
 rules:
   sysctl/config-not-applied:
     title: A setting in sysctl.d is not what the kernel runs
     fact: sysctl.configured.*
-    when: {collectors.sysctl-runtime.status: {not: {const: skipped}}}
     keys: {x-cel: "!self.contains('*') && self in facts.sysctl.runtime"}
     same: sysctl.runtime.*
     severity: warning
@@ -17,5 +17,17 @@ rules:
     message: "{subject} is set to {got} in sysctl.d, but the kernel runs {same}"
     rationale: the file promises a setting the host does not have, so whatever it protects against is unprotected now, and the next reader of the file believes it is applied
     fix: apply every file now with “sysctl --system” as root, or make the running value persistent, and find what changes it at run time
+    docs: https://www.freedesktop.org/software/systemd/man/latest/sysctl.d.html
+    tags: [sysctl, stability]
+  sysctl/config-glob-not-applied:
+    title: A glob in sysctl.d does not hold for every key it matches
+    fact: sysctl.configured.*
+    keys: {x-cel: "self.contains('*')"}
+    expect: {x-cel: "facts.sysctl.runtime.all(k, !glob(bound[0], k) || facts.sysctl.runtime[k] == self)"}
+    severity: warning
+    score: 3.5
+    message: "{subject} is set to {got} in sysctl.d, but a key it matches runs another value"
+    rationale: a glob promises a setting for every key it matches, so the ones it misses run unprotected while the file reads as applied
+    fix: apply every file now with “sysctl --system” as root, or make the running values persistent, and find what changes them at run time
     docs: https://www.freedesktop.org/software/systemd/man/latest/sysctl.d.html
     tags: [sysctl, stability]

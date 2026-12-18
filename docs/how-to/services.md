@@ -78,10 +78,14 @@ segment.
 `sysctl.configured.net.ipv4.ip_forward`, and `sysctl-runtime` reads
 `sysctl -a` into flat keys, `sysctl.runtime.net.ipv4.ip_forward`, so the
 `sysctl` ruleset joins one to the other by key: `config-not-applied` fails a
-key a file sets while the kernel runs another value, and skips a glob key or
-one the running kernel has no such setting for. Values compare with every run
-of whitespace folded to one space, so `sysctl -a`’s tabs equal a file’s
-spaces; a key is shown without a leading `-`.
+key a file sets while the kernel runs another value, and
+`config-glob-not-applied` checks every key a glob matches, through
+`glob(pattern, key)` in `x-cel`. A key the running kernel has no such setting
+for is left out. Values compare with every run of whitespace folded to one
+space and blanks around commas dropped, so `sysctl -a`’s tabs equal a file’s
+spaces; a key is shown without a leading `-`. The ruleset is not applicable
+under `--root` or without a live `sysctl`, since there is no running kernel to
+compare with.
 
 The `ip-routing` rules CIS and dev-sec alone ask for carry `'!default'`, each
 judging the `all` and `default` keys at the benchmark’s value: IPv4 and IPv6

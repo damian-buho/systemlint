@@ -1285,6 +1285,28 @@ fn a_same_path_takes_the_subject_as_its_key_and_a_when_expression_reads_it() {
 }
 
 #[test]
+fn a_glob_matches_one_dotted_component_at_a_time() {
+    let document = json!({"keys": {
+        "net.ipv4.conf.all.rp_filter": 1,
+        "net.ipv4.conf.eth0/100.rp_filter": 1,
+        "net.ipv4.conf.all.arp_ignore": 1,
+        "net.ipv4.conf.all.extra.rp_filter": 1,
+        "net.ipv4.tcp_rmem": 1,
+    }});
+    let rule =
+        "fact: keys.*\nkeys: {x-cel: \"glob('net.ipv4.conf.*.rp_filter', self)\"}\nexpect: {}\n";
+    let checks = run(rule, &document);
+    assert_eq!(
+        outcomes(&checks),
+        [
+            ("net.ipv4.conf.all.rp_filter".into(), Outcome::Pass),
+            ("net.ipv4.conf.eth0/100.rp_filter".into(), Outcome::Pass),
+        ],
+        "* matches one dot component, a / inside one is no separator, and no extra component fits"
+    );
+}
+
+#[test]
 fn a_braced_segment_is_refused_where_it_cannot_bind() {
     let refused = |yaml: &str| compile("test/rule", spec(yaml)).err().unwrap();
     let fact = refused("fact: a.{b.*.c}.d\nexpect: {}\n");
