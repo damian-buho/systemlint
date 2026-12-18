@@ -274,6 +274,15 @@ about kiota.ch:443.`), and `-v` logs the time spent and every command run;
 `-q` drops both. `systemlint check PATH`, or
 `check -` for stdin, judges a saved document with no access to the subject.
 
+`systemlint facts diff OLD NEW` reads two saved documents and prints what changed
+between them, one line per path: `+` added, `-` removed, `~` changed, the value as
+compact JSON; `--format json` splits them into `added`, `removed` and `changed` maps.
+`meta` and the facts that change every run (process IDs, `mounts.usage`, the running
+process table) are ignored, so two runs of one host show drift, not noise; an object
+is walked key by key, while an added or removed subtree is one line at its root and
+an array is judged whole. OLD or NEW may be `-` for stdin, not both. It exits 0 when
+the documents agree and 1 when they differ, so a pipeline can gate on it.
+
 ## Containers
 
 `check --containers` (or `collect.containers: true`) judges the host, then

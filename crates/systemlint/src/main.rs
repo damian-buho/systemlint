@@ -19,7 +19,7 @@ use systemlint::numbers;
 use systemlint::report::{self, Arrange, Colour, FailOn, Format, Sort};
 use systemlint::rules::Library;
 use systemlint::source::Root;
-use systemlint::{collector, crash, document, progress, rules, runner, targets, trail};
+use systemlint::{collector, crash, diff, document, progress, rules, runner, targets, trail};
 use systemlint_protocol::{OpSpec, VERSION};
 
 /// Prints on stderr unless a Ctrl-C arrived, which leaves the words and the exit to [`on_interrupt`].
@@ -130,12 +130,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Collect facts and print them as YAML
-    #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint facts\n  sudo systemlint facts -o host.facts.yaml\n  systemlint facts --root /mnt/image --format json")]
+    /// Collect facts and print them as YAML, or compare two saved documents
+    #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint facts\n  sudo systemlint facts -o host.facts.yaml\n  systemlint facts --root /mnt/image --format json\n  systemlint facts diff old.facts.yaml new.facts.yaml")]
     #[command(
         after_help = "Runs every collector from ../share/systemlint/collectors beside the binary and from collect.directories in the config.\nExit codes: 0 every collector ok or skipped, 1 a collector failed, 2 bad arguments, 4 a plugin or collector refused, 5 config, 6 --root can’t be opened, 7 --output can’t be written, 70 no random hash key.\nDocs: https://kiota.ch/damian-buho/systemlint/src/branch/main/docs/how-to/collectors.md#the-facts-document"
     )]
+    #[command(args_conflicts_with_subcommands = true)]
     Facts {
+        #[command(subcommand)]
+        command: Option<FactsCommand>,
         /// Read this root filesystem instead of the live host; commands do not run
         #[arg(long, value_name = "DIR")]
         root: Option<PathBuf>,
@@ -229,6 +232,33 @@ enum Command {
         after_help = "Docs: https://kiota.ch/damian-buho/systemlint/src/branch/main/docs/how-to/protocol.md#discovery-and-trust"
     )]
     Plugin(PluginCommand),
+}
+
+#[derive(Subcommand)]
+enum FactsCommand {
+    /// Show what changed between two saved facts documents
+    #[command(help_template = TEMPLATE, before_help = "Examples:\n  systemlint facts diff old.facts.yaml new.facts.yaml\n  systemlint facts diff old.facts.json new.facts.json --format json")]
+    #[command(
+        after_help = "Reads the documents `systemlint facts -o` saves, ignoring meta and the facts that change every run (process ids, mount usage, the running process table).\nExit codes: 0 no difference, 1 a difference, 2 bad arguments, 6 an unreadable or invalid document, 7 stdout can’t be written."
+    )]
+    Diff {
+        /// The earlier document, or - for stdin
+        #[arg(value_name = "OLD")]
+        old: PathBuf,
+        /// The later one, or - for stdin
+        #[arg(value_name = "NEW")]
+        new: PathBuf,
+        /// Output format: text, or json for machines
+        #[arg(long, value_enum, default_value = "text")]
+        format: DiffFormat,
+    },
+}
+
+/// How `facts diff` prints its changes.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum DiffFormat {
+    Text,
+    Json,
 }
 
 /// What `rules` prints: the catalog, or the pages.
@@ -385,18 +415,22 @@ fn run() -> ExitCode {
         .or(config.collect.containers);
     match command {
         Command::Facts {
+            command,
             root,
             image_config,
             output,
             format,
-        } => ExitCode::from(facts(
-            &config,
-            root.as_deref(),
-            image_config,
-            output.as_deref(),
-            format.or(config.collect.format),
-            cli.quiet,
-        )),
+        } => ExitCode::from(match command {
+            Some(FactsCommand::Diff { old, new, format }) => compare(&old, &new, format),
+            None => facts(
+                &config,
+                root.as_deref(),
+                image_config,
+                output.as_deref(),
+                format.or(config.collect.format),
+                cli.quiet,
+            ),
+        }),
         Command::Check {
             input,
             tags,
@@ -846,6 +880,36 @@ fn facts(
     } else {
         EXIT_PLUGIN
     }
+}
+
+/// Prints what changed between two saved facts documents, answering 1 when anything did.
+fn compare(old: &Path, new: &Path, format: DiffFormat) -> u8 {
+    if old == Path::new("-") && new == Path::new("-") {
+        eprintln!("OLD and NEW can’t both be -: stdin is read once.");
+        return 2;
+    }
+    let load = |path: &Path| match document::load(path) {
+        Ok(document) => Ok(document),
+        Err(error) => {
+            eprintln!("{error}");
+            Err(EXIT_INPUT)
+        }
+    };
+    let (old, new) = match (load(old), load(new)) {
+        (Ok(old), Ok(new)) => (old, new),
+        (Err(code), _) | (_, Err(code)) => return code,
+    };
+    let changes = diff::changes(&old, &new);
+    log::debug!("{} changed paths", changes.len());
+    let text = match format {
+        DiffFormat::Text => diff::text(&changes),
+        DiffFormat::Json => diff::json(&changes),
+    };
+    if let Err(error) = document::write(Path::new("-"), &text, 0o600) {
+        eprintln!("{error}");
+        return EXIT_OUTPUT;
+    }
+    if changes.is_empty() { 0 } else { EXIT_FAIL }
 }
 
 fn facts_for(config: &Config, input: &Input, quiet: bool) -> Result<(Value, bool), u8> {

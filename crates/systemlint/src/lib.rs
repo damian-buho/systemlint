@@ -8,6 +8,7 @@ pub mod collect;
 pub mod collector;
 pub mod config;
 pub mod crash;
+pub mod diff;
 pub mod discovery;
 pub mod document;
 pub mod explain;

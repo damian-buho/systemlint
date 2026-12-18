@@ -1179,3 +1179,58 @@ fn rules_markdown_writes_a_page_per_rule_under_output() {
     );
     assert_eq!(code, 2, "{stderr}");
 }
+
+/// Runs the core in `dir` with an empty config, returning the exit code, stdout and stderr.
+fn capture(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    let out = core().current_dir(dir).args(args).output().unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn facts_diff_prints_each_changed_path_and_exits_1_only_on_a_difference() {
+    let dir = base("facts-diff");
+    let (old, new) = (dir.join("old.yaml"), dir.join("new.yaml"));
+    std::fs::write(
+        &old,
+        "meta: {schema: 1}\napt: {enabled: true}\nfiles: {\"/etc/a\": {mode: \"0644\"}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &new,
+        "meta: {schema: 1}\napt: {enabled: false}\nfiles: {\"/etc/b\": {mode: \"0600\"}}\n",
+    )
+    .unwrap();
+    let (old, new) = (old.to_str().unwrap(), new.to_str().unwrap());
+    let (code, stdout, stderr) = capture(&dir, &["facts", "diff", old, new]);
+    assert_eq!(code, 1, "{stderr}");
+    assert_eq!(
+        stdout,
+        "~ apt.enabled: true → false\n- files./etc/a: {\"mode\":\"0644\"}\n+ files./etc/b: {\"mode\":\"0600\"}\n"
+    );
+    let (code, stdout, _) = capture(&dir, &["facts", "diff", old, new, "--format", "json"]);
+    assert_eq!(code, 1);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["changed"]["apt.enabled"]["to"], false);
+    assert_eq!(report["removed"]["files./etc/a"]["mode"], "0644");
+    assert_eq!(report["added"]["files./etc/b"]["mode"], "0600");
+    let (code, stdout, _) = capture(&dir, &["facts", "diff", old, old]);
+    assert_eq!((code, stdout.as_str()), (0, ""));
+}
+
+#[test]
+fn facts_diff_exits_2_for_two_stdins_and_6_for_an_unreadable_document() {
+    let dir = base("facts-diff-errors");
+    let document = dir.join("facts.yaml");
+    std::fs::write(&document, "meta: {schema: 1}\n").unwrap();
+    let document = document.to_str().unwrap();
+    let (code, _, stderr) = capture(&dir, &["facts", "diff", "-", "-"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("stdin is read once"), "{stderr}");
+    let (code, _, stderr) = capture(&dir, &["facts", "diff", document, "/nonexistent.yaml"]);
+    assert_eq!(code, 6, "{stderr}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+}
