@@ -19,7 +19,9 @@ use systemlint::numbers;
 use systemlint::report::{self, Arrange, Colour, FailOn, Format, Sort};
 use systemlint::rules::Library;
 use systemlint::source::Root;
-use systemlint::{collector, crash, diff, document, progress, rules, runner, targets, trail};
+use systemlint::{
+    baseline, collector, crash, diff, document, progress, rules, runner, targets, trail,
+};
 use systemlint_protocol::{OpSpec, VERSION};
 
 /// Prints on stderr unless a Ctrl-C arrived, which leaves the words and the exit to [`on_interrupt`].
@@ -169,9 +171,12 @@ enum Command {
         /// Settle a conflict for the side holding a tag GLOB matches, comma-separated or repeated (cis, nist) [default: check.prefer]
         #[arg(long, value_name = "GLOB", value_delimiter = ',')]
         prefer: Vec<String>,
-        /// Exit 1 on a failure at error, warning, info, advice, a score from 0.1 to 9.9, or never [default: check.fail-on, else error]
+        /// Exit 1 on a failure at error, warning, info, advice, a score from 0.1 to 9.9, new (needs --baseline), or never [default: check.fail-on, else error]
         #[arg(long, value_name = "LEVEL")]
         fail_on: Option<FailOn>,
+        /// Mark each finding new, unchanged or fixed against an earlier check report (JSON or SARIF)
+        #[arg(long, value_name = "PREVIOUS")]
+        baseline: Option<PathBuf>,
         #[command(flatten)]
         vars: Vars,
         #[command(flatten)]
@@ -437,6 +442,7 @@ fn run() -> ExitCode {
             all,
             prefer,
             fail_on,
+            baseline,
             vars,
             look,
             output,
@@ -452,7 +458,10 @@ fn run() -> ExitCode {
                 prefer,
                 vars,
             },
-            fail_on,
+            Verdict {
+                fail_on,
+                baseline: baseline.as_deref(),
+            },
             &Look {
                 verbose: cli.verbose,
                 ..look
@@ -1067,15 +1076,31 @@ struct Selection {
     vars: Vars,
 }
 
+/// How `check` decides its exit code: the failure threshold, and the baseline it marks findings against.
+struct Verdict<'a> {
+    fail_on: Option<FailOn>,
+    baseline: Option<&'a Path>,
+}
+
 fn lint(
     config: &Config,
     input: &Input,
     selection: &Selection,
-    fail_on: Option<FailOn>,
+    verdict: Verdict,
     look: &Look,
     output: Option<&Path>,
     quiet: bool,
 ) -> u8 {
+    let Verdict { fail_on, baseline } = verdict;
+    let fail_on = fail_on
+        .or_else(|| config.check.fail_on.as_deref().and_then(|t| t.parse().ok()))
+        .unwrap_or(FailOn::Level(rules::Severity::Error));
+    if fail_on == FailOn::New && baseline.is_none() {
+        eprintln!(
+            "--fail-on new needs --baseline: there is nothing for a finding to be new against."
+        );
+        return 2;
+    }
     let run = || -> Result<u8, u8> {
         let library = library(config, &selection.vars)?;
         let (rules, left_out) = if library.definitions.is_empty() {
@@ -1083,9 +1108,12 @@ fn lint(
         } else {
             compiled(&library, selection, config)?
         };
-        let fail_on = fail_on
-            .or_else(|| config.check.fail_on.as_deref().and_then(|t| t.parse().ok()))
-            .unwrap_or(FailOn::Level(rules::Severity::Error));
+        let known = baseline
+            .map(|path| {
+                trail::scoped(trail::INPUT, || baseline::Baseline::load(path))
+                    .map_err(fail(trail::INPUT, EXIT_INPUT))
+            })
+            .transpose()?;
         let (mut document, trusted) = facts_for(config, input, quiet)?;
         let mut targets: Vec<(String, Value)> = match document["targets"].take() {
             Value::Object(map) => map.into_iter().collect(),
@@ -1121,8 +1149,8 @@ fn lint(
             ));
         }
         let host_waivers = judge::waivers_for(&config.check.waivers, None);
-        let checks = judge::lint(&document, &rules, &host_waivers, &today(now));
-        let judged: Vec<(String, Value, Vec<judge::Check>)> = targets
+        let mut checks = judge::lint(&document, &rules, &host_waivers, &today(now));
+        let mut judged: Vec<(String, Value, Vec<judge::Check>)> = targets
             .into_iter()
             .map(|(key, doc)| {
                 let waivers = judge::waivers_for(&config.check.waivers, Some(&key));
@@ -1131,6 +1159,18 @@ fn lint(
                 (key, doc, checks)
             })
             .collect();
+        if let Some(known) = &known {
+            let delta = known.mark(
+                checks
+                    .iter_mut()
+                    .chain(judged.iter_mut().flat_map(|(_, _, c)| c.iter_mut())),
+            );
+            document["meta"]["baseline"] = serde_json::json!({
+                "new": delta.new,
+                "fixed": delta.fixed,
+                "unchanged": delta.unchanged
+            });
+        }
         let others: Vec<report::Target> = judged
             .iter()
             .map(|(k, d, c)| (k.as_str(), d, c.as_slice()))

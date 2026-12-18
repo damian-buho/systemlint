@@ -541,8 +541,16 @@ when stdout is not a terminal, and `FORCE_COLOR` turns it on.
 the counts; `--format sarif` and `--format textfile` are described in
 [Outputs](outputs.md). `-o PATH` (`--output`, `SYSTEMLINT_OUTPUT`) writes the report atomically instead of
 printing it, then one stderr line with its number of findings, which `-q` drops. `--fail-on` (`check.fail-on`) takes `error`, the default, `warning`,
-`info`, `advice`, a score from 0.1 to 9.9, or `never`; advice fails a run
+`info`, `advice`, a score from 0.1 to 9.9, `new`, or `never`; advice fails a run
 only under `--fail-on advice`.
+
+`--baseline PREVIOUS` reads an earlier report, `--format json` or SARIF, and marks
+every failing check by its `systemlintSubject/v1` fingerprint (the rule and its
+subject text): `new` when the baseline did not hold it, `unchanged` when it did,
+`baseline` in the JSON report and `baselineState` in SARIF. The summary gains a
+`Baseline` row with the findings new, fixed and unchanged; a waived or no longer
+failing finding counts as fixed. `--fail-on new` then fails only on regressions,
+for CI on an image that starts with known debt.
 
 | Code | `check` | `facts` |
 | --- | --- | --- |

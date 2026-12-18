@@ -1234,3 +1234,153 @@ fn facts_diff_exits_2_for_two_stdins_and_6_for_an_unreadable_document() {
     assert_eq!(code, 6, "{stderr}");
     assert!(stderr.contains("does not exist"), "{stderr}");
 }
+
+#[test]
+fn check_baseline_marks_findings_and_fail_on_new_fails_only_regressions() {
+    let dir = base("check-baseline");
+    let config = "check:\n  rulesets:\n    t: {tags: [default], rules: {t/a: {fact: x, expect: {const: 2}, severity: error}, t/b: {fact: y, expect: {const: 2}, severity: error}, t/c: {fact: z, expect: {const: 2}, severity: error}}}\n";
+    let file = dir.join("config.yaml");
+    std::fs::write(&file, config).unwrap();
+    let facts = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("meta: {{schema: 1}}\n{text}")).unwrap();
+        path.display().to_string()
+    };
+    let old = facts("old.yaml", "x: 1\ny: 1\n");
+    let improved = facts("improved.yaml", "x: 1\ny: 2\n");
+    let regressed = facts("regressed.yaml", "x: 1\ny: 2\nz: 1\n");
+    let out = |args: &[&str]| {
+        let out = core()
+            .arg("--config")
+            .arg(&file)
+            .args(args)
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let baseline = dir.join("baseline.json");
+    let (code, _, stderr) = out(&[
+        "check",
+        &old,
+        "--format",
+        "json",
+        "-o",
+        baseline.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "{stderr}");
+    let baseline = baseline.to_str().unwrap();
+    let (code, stdout, stderr) = out(&["check", &improved, "--baseline", baseline]);
+    assert_eq!(
+        code, 1,
+        "the default fail-on still fails a known finding: {stderr}"
+    );
+    assert!(
+        stdout.contains("Baseline          0 new, 1 fixed, 1 unchanged"),
+        "{stdout}"
+    );
+    let (code, stdout, stderr) = out(&[
+        "check",
+        &improved,
+        "--baseline",
+        baseline,
+        "--fail-on",
+        "new",
+    ]);
+    assert_eq!(code, 0, "nothing new: {stderr}");
+    assert!(
+        stdout.contains("Baseline          0 new, 1 fixed, 1 unchanged"),
+        "{stdout}"
+    );
+    let (code, stdout, stderr) = out(&[
+        "check",
+        &regressed,
+        "--baseline",
+        baseline,
+        "--fail-on",
+        "new",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(code, 1, "t/c is new: {stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["meta"]["baseline"],
+        serde_json::json!({"new": 1, "fixed": 1, "unchanged": 1})
+    );
+    let check = |rule: &str| {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["rule"] == rule)
+            .unwrap()["baseline"]
+            .clone()
+    };
+    assert_eq!(
+        (check("t/a"), check("t/b"), check("t/c")),
+        (
+            serde_json::json!("unchanged"),
+            serde_json::Value::Null,
+            serde_json::json!("new")
+        ),
+        "a fixed finding is counted, not marked on a passing check"
+    );
+    let (code, _, stderr) = out(&["check", &improved, "--fail-on", "new"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("needs --baseline"), "{stderr}");
+}
+
+#[test]
+fn a_sarif_report_is_a_baseline_too() {
+    let dir = base("check-baseline-sarif");
+    let config = "check:\n  rulesets:\n    t: {tags: [default], rules: {t/a: {fact: x, expect: {const: 2}, severity: error}}}\n";
+    let file = dir.join("config.yaml");
+    std::fs::write(&file, config).unwrap();
+    let document = dir.join("facts.yaml");
+    std::fs::write(&document, "meta: {schema: 1}\nx: 1\n").unwrap();
+    let sarif = dir.join("baseline.sarif");
+    let out = |args: &[&str]| {
+        let out = core()
+            .arg("--config")
+            .arg(&file)
+            .args(args)
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (code, _, stderr) = out(&[
+        "check",
+        &document.display().to_string(),
+        "--format",
+        "sarif",
+        "-o",
+        sarif.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "{stderr}");
+    let (code, stdout, stderr) = out(&[
+        "check",
+        &document.display().to_string(),
+        "--baseline",
+        sarif.to_str().unwrap(),
+        "--fail-on",
+        "new",
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["runs"][0]["results"][0]["baselineState"],
+        "unchanged"
+    );
+}

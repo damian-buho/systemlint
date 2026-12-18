@@ -4,6 +4,7 @@
 
 //! The systemlint core: configuration, plugin discovery, the plugin runner, fact collection and the rule engine.
 
+pub mod baseline;
 pub mod collect;
 pub mod collector;
 pub mod config;

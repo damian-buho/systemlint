@@ -7,10 +7,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use systemlint::judge::{Check, Outcome, Waived, Waiver, compile, level_of, lint};
+use systemlint::judge::{BaselineState, Check, Outcome, Waived, Waiver, compile, level_of, lint};
 use systemlint::report::{
-    Arrange, Colour, Rating, Sort, colour, lint_human, lint_human_targets, lint_json, lint_plain,
-    lint_sarif, lint_textfile, rate, weight,
+    Arrange, Colour, FailOn, Rating, Sort, colour, lint_human, lint_human_targets, lint_json,
+    lint_plain, lint_sarif, lint_textfile, rate, weight,
 };
 use systemlint::rules::Library;
 
@@ -485,6 +485,7 @@ fn judged(outcome: Outcome, score: f64) -> Check {
         reason: None,
         collector: None,
         waiver: None,
+        baseline: None,
         tags: vec![],
         fix: None,
         remedy: None,
@@ -1664,4 +1665,47 @@ fn compliance_rows_name_each_standard_and_hide_mapped_tags_by_default() {
         green.contains("\x1b[32mno violations found\x1b[0m"),
         "{green}"
     );
+}
+
+#[test]
+fn the_summary_shows_the_baseline_counts_only_with_one() {
+    let checks = vec![judged(Outcome::Fail, 8.0)];
+    let document =
+        json!({"collectors": {}, "meta": {"baseline": {"new": 2, "fixed": 1, "unchanged": 3}}});
+    let text = lint_human(
+        &document,
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
+    assert!(
+        text.contains("Baseline          2 new, 1 fixed, 3 unchanged\n"),
+        "{text}"
+    );
+    let none = lint_human(
+        &json!({"collectors": {}}),
+        &checks,
+        0,
+        false,
+        false,
+        false,
+        Arrange::default(),
+    );
+    assert!(!none.contains("Baseline"), "{none}");
+}
+
+#[test]
+fn fail_on_new_reaches_only_checks_marked_new() {
+    let mut known = judged(Outcome::Fail, 8.0);
+    known.baseline = Some(BaselineState::Unchanged);
+    let mut fresh = judged(Outcome::Fail, 8.0);
+    fresh.rule = "r2".into();
+    fresh.baseline = Some(BaselineState::New);
+    assert!(FailOn::New.reached(&[fresh.clone()]));
+    assert!(!FailOn::New.reached(&[known]));
+    assert!(!FailOn::Never.reached(&[fresh]));
+    assert_eq!("new".parse::<FailOn>().unwrap(), FailOn::New);
 }

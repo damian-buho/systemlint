@@ -63,6 +63,14 @@ pub struct Waived {
     pub active: bool,
 }
 
+/// How a failing check stands against a baseline report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BaselineState {
+    New,
+    Unchanged,
+}
+
 /// One rule judged on one subject.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
@@ -93,6 +101,8 @@ pub struct Check {
     pub collector: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiver: Option<Waived>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<BaselineState>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +124,11 @@ impl Check {
     /// The subject keys as one string, the form a waiver’s `subject` glob matches beside the label.
     pub fn subject_text(&self) -> String {
         self.subject.join(", ")
+    }
+
+    /// The `systemlintSubject/v1` fingerprint: the rule and its subject text.
+    pub fn fingerprint(&self) -> String {
+        format!("{}|{}", self.rule, self.subject_text())
     }
 
     /// The subject as a report shows it and `{subject}` fills in: its last key, the one that names the thing.
@@ -1193,6 +1208,7 @@ fn base(rule: &Rule, outcome: Outcome, bound: &[String]) -> Check {
         reason: None,
         collector: None,
         waiver: None,
+        baseline: None,
         tags: rule.spec.tags.clone(),
         fix: None,
         remedy: None,

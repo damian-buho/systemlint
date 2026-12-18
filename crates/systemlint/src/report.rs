@@ -15,11 +15,12 @@ use crate::judge::{Check, Outcome, band};
 use crate::numbers;
 use crate::rules::{Fix, Severity, Step};
 
-/// The failures that make `check` exit 1: at or above a level, at or above a score, or never.
+/// The failures that make `check` exit 1: at or above a level, at or above a score, new against a baseline, or never.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FailOn {
     Level(Severity),
     Score(f64),
+    New,
     Never,
 }
 
@@ -29,6 +30,7 @@ impl FromStr for FailOn {
     fn from_str(text: &str) -> Result<Self, String> {
         match text {
             "never" => Ok(Self::Never),
+            "new" => Ok(Self::New),
             "error" => Ok(Self::Level(Severity::Error)),
             "warning" => Ok(Self::Level(Severity::Warning)),
             "info" => Ok(Self::Level(Severity::Info)),
@@ -36,7 +38,7 @@ impl FromStr for FailOn {
             _ => match text.parse::<f64>() {
                 Ok(score) if (0.1..=9.9).contains(&score) => Ok(Self::Score(score)),
                 _ => Err(format!(
-                    "fail-on {text:?} is not error, warning, info, advice, never or a score from 0.1 to 9.9"
+                    "fail-on {text:?} is not error, warning, info, advice, new, never or a score from 0.1 to 9.9"
                 )),
             },
         }
@@ -44,19 +46,21 @@ impl FromStr for FailOn {
 }
 
 impl FailOn {
-    /// Whether any check fails at or above this threshold; advice only under `advice` itself.
+    /// Whether any check fails at or above this threshold; advice only under `advice` itself, and `new` any finding the baseline did not hold.
     pub fn reached(self, checks: &[Check]) -> bool {
         checks
             .iter()
-            .filter(|c| {
-                c.is_failing()
-                    && (c.severity != Some(Severity::Advice)
-                        || self == Self::Level(Severity::Advice))
-            })
+            .filter(|c| c.is_failing())
             .any(|c| match self {
                 Self::Never => false,
-                Self::Level(level) => c.severity >= Some(level),
-                Self::Score(score) => c.score.unwrap_or_default() >= score,
+                Self::New => c.baseline == Some(crate::judge::BaselineState::New),
+                Self::Level(level) => {
+                    (c.severity != Some(Severity::Advice) || level == Severity::Advice)
+                        && c.severity >= Some(level)
+                }
+                Self::Score(score) => {
+                    c.severity != Some(Severity::Advice) && c.score.unwrap_or_default() >= score
+                }
             })
     }
 }
@@ -966,7 +970,30 @@ fn summary_rows(document: &Value, checks: &[Check], left_out: usize, on: bool) -
             out += &not_run_rows(document, checks, on);
         }
     }
+    if let Some(row) = baseline_row(document) {
+        out += &row;
+    }
     out + &compliance_rows(checks, on)
+}
+
+/// The `Baseline` row: the findings new, fixed and unchanged since the baseline report, none without one.
+fn baseline_row(document: &Value) -> Option<String> {
+    let baseline = document["meta"]["baseline"].as_object()?;
+    let n = |key: &str| {
+        baseline
+            .get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+    };
+    Some(row(
+        "Baseline",
+        &format!(
+            "{} new, {} fixed, {} unchanged",
+            n("new"),
+            n("fixed"),
+            n("unchanged")
+        ),
+    ))
 }
 
 /// One row per standard among `checks`, by its name: no violations in green, else the findings and the rules holding them.
@@ -1545,6 +1572,9 @@ pub fn lint_human_targets(
     if !quiet {
         out.push_str(&format!("{}\n\n", paint(on, "1", "Final report")));
         out.push_str(&target_rows(&every, on));
+        if let Some(row) = baseline_row(document) {
+            out.push_str(&row);
+        }
         out.push('\n');
         if left_out > 0 {
             out += &row(
@@ -1854,8 +1884,10 @@ fn result(check: &Check) -> Option<Value> {
     if !check.fact.is_empty() {
         out["locations"] = locations(check);
     }
-    out["partialFingerprints"] =
-        json!({"systemlintSubject/v1": format!("{}|{}", check.rule, check.subject_text())});
+    out["partialFingerprints"] = json!({crate::baseline::KEY: check.fingerprint()});
+    if let Some(state) = check.baseline {
+        out["baselineState"] = json!(state);
+    }
     if let Some(waiver) = check
         .waiver
         .as_ref()
