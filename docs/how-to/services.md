@@ -81,11 +81,13 @@ segment.
 key a file sets while the kernel runs another value, and
 `config-glob-not-applied` checks every key a glob matches, through
 `glob(pattern, key)` in `x-cel`. A key the running kernel has no such setting
-for is left out. Values compare with every run of whitespace folded to one
-space and blanks around commas dropped, so `sysctl -a`’s tabs equal a file’s
-spaces; a key is shown without a leading `-`. The ruleset is not applicable
-under `--root` or without a live `sysctl`, since there is no running kernel to
-compare with.
+for, or that an unprivileged run cannot read, is `unknown`, naming the missing
+fact. Values compare with every run of whitespace folded to one space and
+blanks around commas dropped, so `sysctl -a`’s tabs equal a file’s spaces, and
+an integer is read in the kernel’s base, so a file’s `0644` equals the `420`
+the kernel runs and `0x10` equals `16`; a key is shown without a leading `-`.
+The ruleset is not applicable under `--root` or without a live `sysctl`, since
+there is no running kernel to compare with.
 
 The `ip-routing` rules CIS and dev-sec alone ask for carry `'!default'`, each
 judging the `all` and `default` keys at the benchmark’s value: IPv4 and IPv6

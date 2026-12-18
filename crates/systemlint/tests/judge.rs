@@ -1307,6 +1307,26 @@ fn a_glob_matches_one_dotted_component_at_a_time() {
 }
 
 #[test]
+fn kernel_equal_reads_an_integer_in_the_kernel_base() {
+    let document = json!({
+        "octal": "0644", "decimal": "420",
+        "hex": "0x10", "sixteen": "16",
+        "broken": "08", "eight": "8",
+        "text": "a",
+    });
+    let equal = |left: &str, right: &str| {
+        let rule = format!(
+            "fact: {left}\nexpect: {{x-cel: \"kernel_equal(string(self), string(facts.{right}))\"}}\n"
+        );
+        run(&rule, &document)[0].outcome == Outcome::Pass
+    };
+    assert!(equal("octal", "decimal"), "0644 is 420");
+    assert!(equal("hex", "sixteen"), "0x10 is 16");
+    assert!(!equal("broken", "eight"), "08 is no octal");
+    assert!(!equal("text", "octal"), "a word is no number");
+}
+
+#[test]
 fn a_braced_segment_is_refused_where_it_cannot_bind() {
     let refused = |yaml: &str| compile("test/rule", spec(yaml)).err().unwrap();
     let fact = refused("fact: a.{b.*.c}.d\nexpect: {}\n");

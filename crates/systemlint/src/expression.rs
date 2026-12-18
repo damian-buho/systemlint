@@ -76,6 +76,24 @@ fn env() -> &'static Arc<Env> {
             },
         )
         .expect("glob is declared once");
+        env.add_overload_with(
+            "kernel_equal",
+            "kernel_equal_string_string",
+            vec![STRING_TYPE, STRING_TYPE],
+            |args| {
+                let left = args[0]
+                    .downcast_ref::<CelString>()
+                    .expect("kernel_equal takes a value");
+                let right = args[1]
+                    .downcast_ref::<CelString>()
+                    .expect("kernel_equal takes a value");
+                Ok(CowVal::owned(CelBool::from(kernel_equal(
+                    left.inner(),
+                    right.inner(),
+                ))))
+            },
+        )
+        .expect("kernel_equal is declared once");
         Arc::new(env)
     })
 }
@@ -90,6 +108,39 @@ fn glob(pattern: &str, key: &str) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Whether two sysctl values are equal, each integer read in the kernel’s base: `0644` is 420 and `0x10` is 16.
+fn kernel_equal(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    match (kernel_number(left), kernel_number(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// `text` as the kernel reads a sysctl number: base 0, so `0x` is hex and a leading `0` octal; none when it does not parse.
+fn kernel_number(text: &str) -> Option<i64> {
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let (radix, digits) = match digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        Some(hex) => (16, hex),
+        None if digits.len() > 1 && digits.starts_with('0') => (8, &digits[1..]),
+        None => (10, digits),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let number = i64::from_str_radix(digits, radix).ok()?;
+    Some(if negative { -number } else { number })
 }
 
 /// Runs `f` with `document` as every expression’s `facts`.

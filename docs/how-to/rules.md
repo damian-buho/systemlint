@@ -240,6 +240,8 @@ expect: {x-cel: "self < facts.sysctl.settings.vm.dirty_ratio"}
 `glob(pattern, key)` matches a dotted key against a pattern whose `*` and `?`
 stand within one dot component, as systemd-sysctl expands one:
 `glob('net.ipv4.conf.*.rp_filter', 'net.ipv4.conf.all.rp_filter')`.
+`kernel_equal(a, b)` compares two sysctl values, each integer read in the
+kernel’s base: `kernel_equal('0644', '420')` holds, and `'0x10'` equals `'16'`.
 
 A JSON integer is a CEL `int`, a fraction a `double`, and CEL never mixes the
 two: `double(self) * 0.9` compares with a share, `self * 2` with an integer.
