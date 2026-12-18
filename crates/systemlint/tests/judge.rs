@@ -1268,6 +1268,23 @@ fn a_braced_segment_reads_its_key_from_another_fact() {
 }
 
 #[test]
+fn a_same_path_takes_the_subject_as_its_key_and_a_when_expression_reads_it() {
+    let document = json!({"a": {"x": 1, "y": 2, "z": 3}, "b": {"x": 1, "y": 9}});
+    let rule = "fact: a.*\nwhen: {a.*: {x-cel: \"bound[0] in facts.b\"}}\nsame: b.*\nmessage: '{subject} {got} {same}'\n";
+    let checks = run(rule, &document);
+    assert_eq!(
+        outcomes(&checks),
+        [
+            ("x".into(), Outcome::Pass),
+            ("y".into(), Outcome::Fail),
+            ("z".into(), Outcome::Skip),
+        ],
+        "the same path binds the subject, and the when skips one b does not hold"
+    );
+    assert_eq!(checks[1].message.as_deref(), Some("y 2 9"));
+}
+
+#[test]
 fn a_braced_segment_is_refused_where_it_cannot_bind() {
     let refused = |yaml: &str| compile("test/rule", spec(yaml)).err().unwrap();
     let fact = refused("fact: a.{b.*.c}.d\nexpect: {}\n");

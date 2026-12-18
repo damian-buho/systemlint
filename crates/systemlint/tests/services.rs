@@ -77,8 +77,28 @@ fn facts(id: &str) -> Value {
 fn sysctl_under_root_applies_the_files_in_systemd_order() {
     assert_eq!(
         facts("sysctl"),
-        json!({"kernel": {"kptr_restrict": 1}, "net": {"ipv4": {"ip_forward": 1}}}),
+        json!({
+            "kernel": {"kptr_restrict": 1, "printk": "4\t4\t1\t7"},
+            "net": {"ipv4": {"ip_forward": 1, "conf": {"*": {"rp_filter": 2}}}, "core": {"somaxconn": 4096}},
+            "fs": {"inotify": {"max_user_watches": 8192}},
+        }),
         "/etc/sysctl.d/60-docker.conf hides /usr/lib’s and applies after 50-default.conf"
+    );
+}
+
+#[test]
+fn sysctl_configured_keeps_flat_keys_and_folds_whitespace() {
+    assert_eq!(
+        facts("sysctl-configured"),
+        json!({
+            "kernel.kptr_restrict": 1,
+            "kernel.printk": "4 4 1 7",
+            "net.ipv4.ip_forward": 1,
+            "net.ipv4.conf.*.rp_filter": 2,
+            "net.core.somaxconn": 4096,
+            "fs.inotify.max_user_watches": 8192,
+        }),
+        "dotted keys stay flat, a slash key reads dotted, a leading - drops, tabs fold to spaces"
     );
 }
 

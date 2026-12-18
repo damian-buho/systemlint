@@ -35,6 +35,8 @@ struct Options {
     strip: String,
     records: Option<char>,
     negate: Option<String>,
+    #[serde(default)]
+    collapse: bool,
 }
 
 fn equals() -> String {
@@ -118,6 +120,14 @@ pub fn kv(inputs: &[Input], with: &Map<String, Value>) -> Result<Reply> {
                     continue;
                 }
                 let value = value.trim();
+                let collapsed;
+                let value = match options.collapse && !value.starts_with(['"', '\'']) {
+                    true => {
+                        collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+                        collapsed.as_str()
+                    }
+                    false => value,
+                };
                 let typed = match unquote(value) {
                     Ok(text) if value.starts_with(['"', '\'']) => Value::from(text),
                     Ok(_) if options.records.is_some() => scalar(&unescape(value)),
@@ -275,6 +285,21 @@ mod tests {
                 "net.ipv4.ip_forward": 1, "net.ipv4.conf.eth0/100.rp_filter": 1,
                 "kernel.printk": "4\t4\t1\t7", "fs.suid_dumpable": 0,
             })
+        );
+    }
+
+    #[test]
+    fn collapse_folds_whitespace_in_bare_values_but_not_in_quoted_ones() {
+        let reply = run(
+            &[file(
+                "/etc/sysctl.d/50-default.conf",
+                "net.ipv4.tcp_rmem = 4096\t131072  6291456\nkernel.domainname = \"a  b\"\n",
+            )],
+            json!({"collapse": true}),
+        );
+        assert_eq!(
+            json!(reply.facts),
+            json!({"net.ipv4.tcp_rmem": "4096 131072 6291456", "kernel.domainname": "a  b"})
         );
     }
 

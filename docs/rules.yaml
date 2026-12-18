@@ -7234,6 +7234,15 @@ org:
               - iso
               - nist
             title: sudo is not installed
+          - id: sysctl/config-not-applied
+            ruleset: sysctl
+            score: 3.5
+            severity: warning
+            tags:
+              - default
+              - sysctl
+              - stability
+            title: A setting in sysctl.d is not what the kernel runs
           - id: tcp/tw-reuse-without-timestamps
             ruleset: tcp
             severity: advice

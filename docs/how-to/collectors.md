@@ -517,6 +517,7 @@ typed.
 | `strip` | characters dropped from a key’s start, such as sysctl.d’s `-`; before `repeat`, so `-a` and `a` are one key |
 | `records` | the character that splits a line into several key and value records, outside `"…"` and unless escaped by a backslash; a bare value is then unescaped |
 | `negate` | a record with no separator is a flag: `true`, or `false` behind this prefix (`!authenticate`) |
+| `collapse` | `true` folds each run of whitespace in a bare value to one space, so a command’s tabs equal a file’s spaces [default: false] |
 
 Kernel parameters from `sysctl -a`, or from the sysctl.d files in
 systemd-sysctl’s order when it cannot run:

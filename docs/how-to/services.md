@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Kernel parameters, modules and audit rules, AIDE, AppArmor, Docker, systemd units, plain-text servers, running services, listening sockets, ufw and nftables
 
-Twenty-three collectors record service configuration as facts, `systemd-units` on
+Twenty-four collectors record service configuration as facts, `systemd-units` on
 `systemlint-systemd`, `nftables` on `systemlint-firewall`, `processes-services`
 and `ports-listening` on `systemlint-proc` and the rest on `systemlint-formats`. The `kernel`,
 `coredump`, `fs-protected`, `ip-routing` and `ip-flood` rulesets judge
@@ -19,6 +19,8 @@ facts yet.
 | Collector | Reads | Op | Facts at |
 | --- | --- | --- | --- |
 | `sysctl` | `/usr/sbin/sysctl -a` on a live host, else the `sysctl.d` directories and `/etc/sysctl.conf` | `kv` | `sysctl.settings` |
+| `sysctl-configured` | the `sysctl.d` directories and `/etc/sysctl.conf` in systemd-sysctl’s order | `kv` | `sysctl.configured.<key>` |
+| `sysctl-runtime` | `/usr/sbin/sysctl -a` on a live host | `kv` | `sysctl.runtime.<key>` |
 | `memory-info` | `/proc/meminfo` on a live host | `kv`, then a `unit` step into bytes | `memory.info` |
 | `sysctl-apparmor` | `/usr/sbin/sysctl --all --pattern '^kernel\.apparmor_restrict_unprivileged_'` on a live host, as root | `kv` | `sysctl.apparmor` |
 | `kernel-modules-shipped` | `modules.order` of every kernel in `/lib/modules` | `match` | `kernel.shipped.<module>` |
@@ -71,6 +73,15 @@ the highest of `/etc/sysctl.d`, `/run/sysctl.d`, `/usr/local/lib/sysctl.d`,
 (`net/ipv4/ip_forward`) is read as dotted, a leading `-` is dropped, and a
 glob key (`net.ipv4.conf.*.rp_filter`) stays as written, with `*` as its
 segment.
+
+`sysctl-configured` reads the same files into flat keys,
+`sysctl.configured.net.ipv4.ip_forward`, and `sysctl-runtime` reads
+`sysctl -a` into flat keys, `sysctl.runtime.net.ipv4.ip_forward`, so the
+`sysctl` ruleset joins one to the other by key: `config-not-applied` fails a
+key a file sets while the kernel runs another value, and skips a glob key or
+one the running kernel has no such setting for. Values compare with every run
+of whitespace folded to one space, so `sysctl -a`’s tabs equal a file’s
+spaces; a key is shown without a leading `-`.
 
 The `ip-routing` rules CIS and dev-sec alone ask for carry `'!default'`, each
 judging the `all` and `default` keys at the benchmark’s value: IPv4 and IPv6
