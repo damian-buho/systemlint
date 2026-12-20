@@ -1321,7 +1321,7 @@ fn disable(root: &Root, change: &Change) -> Result<Applied, std::io::Error> {
             meta.len()
         )));
     }
-    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    rustix::fs::fcntl_lock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     let mut text = String::new();
     (&mut file)
         .take(crate::runner::OUTPUT_CAP)
