@@ -41,11 +41,19 @@ mkdir -p dist
 export SYSTEMLINT_VERSION="${version}"
 cc_var="CC_$(printf '%s' "${triple}" | tr '-' '_')"
 cc="musl-gcc"
-[ "${triple%%-*}" = "$(uname -m)" ] || cc="${triple%%-*}-linux-gnu-gcc" # musl-gcc only targets the host architecture
+glibc_cc=no
+if [ "${triple%%-*}" != "$(uname -m)" ]; then # musl-gcc only targets the host architecture
+	cc="${triple%%-*}-linux-musl-gcc"
+	if ! command -v "${cc}" >/dev/null 2>&1; then
+		cc="${triple%%-*}-linux-gnu-gcc"
+		glibc_cc=yes
+	fi
+fi
 if eval "[ -z \"\${${cc_var}:-}\" ]" && command -v "${cc}" >/dev/null 2>&1; then
 	log "compiling C for ${triple} with ${cc} (${cc_var})"
 	export "${cc_var}=${cc}"
-	if [ "${cc}" != musl-gcc ]; then # the GNU cross compiler carries glibc headers while the target links musl
+	if [ "${glibc_cc}" = yes ]; then # the GNU cross compiler carries glibc headers while the target links musl
+		log "no musl cross compiler for ${triple}; forcing the glibc compat header"
 		cflags_var="CFLAGS_$(printf '%s' "${triple}" | tr '-' '_')"
 		eval "cflags=\${${cflags_var}:-}"
 		export "${cflags_var}=${cflags:+${cflags} }-include $(pwd)/.scripts/musl-compat.h"
