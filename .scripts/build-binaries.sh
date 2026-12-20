@@ -45,6 +45,11 @@ cc="musl-gcc"
 if eval "[ -z \"\${${cc_var}:-}\" ]" && command -v "${cc}" >/dev/null 2>&1; then
 	log "compiling C for ${triple} with ${cc} (${cc_var})"
 	export "${cc_var}=${cc}"
+	if [ "${cc}" != musl-gcc ]; then # the GNU cross compiler carries glibc headers while the target links musl
+		cflags_var="CFLAGS_$(printf '%s' "${triple}" | tr '-' '_')"
+		eval "cflags=\${${cflags_var}:-}"
+		export "${cflags_var}=${cflags:+${cflags} }-include $(pwd)/.scripts/musl-compat.h"
+	fi
 fi
 
 cargo build --release --locked --quiet --workspace --target "${triple}"
