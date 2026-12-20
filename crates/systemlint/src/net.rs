@@ -895,7 +895,7 @@ fn tls_facts(
 
 /// The crypto every TLS probe uses.
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// The CA certificates this host trusts, loaded once per run.

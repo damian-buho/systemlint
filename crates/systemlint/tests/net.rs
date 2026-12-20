@@ -506,7 +506,7 @@ fn pki(name: &str) -> Pki {
 /// An HTTPS server for `localhost` answering every connection with `response`, sending each request head it read.
 fn https_server(pki: &Pki, response: &'static [u8]) -> (u16, mpsc::Receiver<String>) {
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()

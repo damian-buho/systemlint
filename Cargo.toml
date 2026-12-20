@@ -31,7 +31,7 @@ num-format = { version = "=0.4.4", default-features = false, features = ["std"] 
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode"] }
 rustix = { version = "=1.1.6", features = ["fs", "process", "rand", "system", "thread"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 seccompiler = { version = "=0.5.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
