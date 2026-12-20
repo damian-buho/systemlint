@@ -35,7 +35,7 @@ rustls = { version = "=0.23.46", default-features = false, features = ["logging"
 rustls-native-certs = "=0.8.5"
 seccompiler = { version = "=0.5.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
-serde-saphyr = "=2.1.1"
+serde-saphyr = "=3.1.0"
 serde_json = "=1.0.157"
 sha2 = { version = "=0.11.3", default-features = false }
 signal-hook = { version = "=0.4.6", default-features = false, features = ["iterator"] }
