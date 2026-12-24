@@ -119,7 +119,7 @@ Report pinned apt versions that lag the image’s repositories (no writes)
 
 Check for outdated Cargo dependencies
 
-`.makefile/core/scripts/check-outdated.sh "^Name +Project" cargo outdated`
+`.makefile/core/scripts/check-outdated.sh "^Name +Project" cargo outdated -w`
 
 > Image: D9T_RUST_TOOLS_IMAGE
 
