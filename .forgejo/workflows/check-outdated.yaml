@@ -36,7 +36,7 @@ jobs:
         with:
           image: ${{ vars.D9T_RUST_TOOLS_IMAGE || format('{0}/d9t/rust-tools', vars.SOURCE_DOCKER_REGISTRY || 'kiota.ch') }}
           version: ${{ env.M6E_TAG }}
-          run: .makefile/core/scripts/check-outdated.sh "^Name +Project" cargo outdated
+          run: .makefile/core/scripts/check-outdated.sh "^Name +Project" cargo outdated -w
           env: |-
             M6E_CHECK_OUTDATED_STRICT
           mounts: /app/data/ci-cache/cargo-git:/app/.cargo/git:rw /app/data/ci-cache/cargo-registry:/app/.cargo/registry:rw
