@@ -677,11 +677,48 @@ pub fn parse_ini(text: &str, mut diagnose: impl FnMut(u64, String)) -> Sections 
     sections
 }
 
-/// Every input’s top-level JSON object merged into one, the first input holding a key winning; `with.exit-mask` reads a command whose exit bits all lie in it, `with.redact` names JSON Pointers the core redacts.
+/// Keys top-level array items by `field`, leaving duplicates and items without a key as diagnostics.
+fn json_array(reply: &mut Reply, path: &str, items: Vec<Value>, field: Option<&str>) {
+    let Some(field) = field else {
+        reply.diagnostics.push(Diagnostic {
+            path: path.to_owned(),
+            line: None,
+            message: "holds a list, not an object; with.key names the field to key it by"
+                .to_owned(),
+        });
+        return;
+    };
+    for (index, item) in items.into_iter().enumerate() {
+        let item_path = format!("{path}[{index}]");
+        let key = match item.get(field) {
+            Some(Value::String(key)) if !key.is_empty() => key.clone(),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => {
+                reply.diagnostics.push(Diagnostic {
+                    path: item_path,
+                    line: None,
+                    message: format!("item has no string or number {field}; not kept"),
+                });
+                continue;
+            }
+        };
+        if reply.facts.contains_key(&key) {
+            reply.diagnostics.push(Diagnostic {
+                path: item_path,
+                line: None,
+                message: format!("key {key} repeats an earlier item; not kept"),
+            });
+            continue;
+        }
+        reply.facts.insert(key, item);
+    }
+}
+
+/// Objects merge with the first key winning; arrays require `with.key`; `with.exit-mask` and `with.redact` keep their existing behavior.
 pub fn json(inputs: &[Input], with: &Map<String, Value>) -> Result<Reply> {
     if let Some(other) = with
         .keys()
-        .find(|k| !matches!(k.as_str(), "exit-mask" | "redact"))
+        .find(|k| !matches!(k.as_str(), "exit-mask" | "redact" | "key"))
     {
         return Err(format!("with.{other} is unknown to json").into());
     }
@@ -691,6 +728,15 @@ pub fn json(inputs: &[Input], with: &Map<String, Value>) -> Result<Reply> {
             .as_i64()
             .filter(|m| (1..=255).contains(m))
             .ok_or("with.exit-mask is an exit status bit mask from 1 to 255")?,
+    };
+    let key = match with.get("key") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .filter(|key| !key.is_empty())
+                .ok_or("with.key is a non-empty object field name")?
+                .to_owned(),
+        ),
     };
     let redact = match with.get("redact") {
         None => Vec::new(),
@@ -724,6 +770,7 @@ pub fn json(inputs: &[Input], with: &Map<String, Value>) -> Result<Reply> {
                     reply.facts.entry(key).or_insert(value);
                 }
             }
+            Ok(Value::Array(items)) => json_array(&mut reply, path, items, key.as_deref()),
             Ok(other) => reply.diagnostics.push(Diagnostic {
                 path: path.to_owned(),
                 line: None,
@@ -1801,6 +1848,31 @@ mod tests {
             [("/c", None), ("/d", Some(2))]
         );
         assert!(reply.diagnostics[0].message.contains("list"));
+    }
+
+    #[test]
+    fn json_keys_array_items_and_names_missing_or_repeated_keys() {
+        let with = json!({"key": "ifname"});
+        let reply = json(
+            &[file(
+                "/ip",
+                r#"[{"ifname":"eth0","mtu":1500},{"ifname":7},{"ifname":"eth0"},{"mtu":1}]"#,
+            )],
+            with.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reply.facts["eth0"]["mtu"], json!(1500));
+        assert_eq!(reply.facts["7"], json!({"ifname": 7}));
+        assert_eq!(reply.diagnostics.len(), 2, "{:?}", reply.diagnostics);
+        assert!(reply.diagnostics[0].path.ends_with("[2]"));
+        assert!(reply.diagnostics[0].message.contains("repeats"));
+        assert!(reply.diagnostics[1].path.ends_with("[3]"));
+        assert!(reply.diagnostics[1].message.contains("no string or number"));
+        let without = json(&[file("/ip", r#"[{"ifname":"eth0"}]"#)], &Map::new()).unwrap();
+        assert!(without.diagnostics[0].message.contains("with.key"));
+        for bad in [json!({"key": ""}), json!({"key": 1}), json!({"key": true})] {
+            assert!(json(&[], bad.as_object().unwrap()).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -4,6 +4,9 @@
 
 //! The `parse:` steps the core runs around a plugin op: text steps on its inputs, tree steps on its facts.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+
 use serde_json::{Map, Value};
 use systemlint_protocol::{Diagnostic, Input, scalar};
 
@@ -145,6 +148,43 @@ fn shape(step: &Shape, value: &mut Value, path: &str, diagnostics: &mut Vec<Diag
             log::trace!("only at {path:?} kept {} of {} keys", out.len(), map.len());
             *map = out;
         }
+        Shape::Rename(renames) => {
+            let Value::Object(map) = value else {
+                return diagnose(path, format!("rename takes a map, not {value}"));
+            };
+            if let Err(message) = rename_keys(map, renames) {
+                diagnose(path, message);
+            }
+            log::trace!("rename at {path:?} kept {} keys", map.len());
+        }
+        Shape::Cidr => {
+            let entries = match value {
+                Value::Object(_) => 1,
+                Value::Array(items) => items.len(),
+                _ => 0,
+            };
+            match value {
+                Value::Object(map) => {
+                    if let Err(message) = cidr_address(map) {
+                        diagnose(path, message);
+                    }
+                }
+                Value::Array(items) => {
+                    for (index, item) in items.iter_mut().enumerate() {
+                        let at = join(path, &index.to_string());
+                        let Value::Object(map) = item else {
+                            diagnose(&at, format!("cidr takes a map, not {item}"));
+                            continue;
+                        };
+                        if let Err(message) = cidr_address(map) {
+                            diagnose(&at, message);
+                        }
+                    }
+                }
+                other => diagnose(path, format!("cidr takes a map or list, not {other}")),
+            }
+            log::trace!("cidr at {path:?} shaped {entries} entries");
+        }
         _ => leaves(value, path, &mut |leaf, at| {
             if let Err(message) = convert(step, leaf, now) {
                 diagnose(at, message);
@@ -237,6 +277,58 @@ fn index(out: &mut Map<String, Value>, field: &str, item: Value) -> Result<(), S
     Ok(())
 }
 
+/// Renames map keys without changing the map when two keys would collide.
+fn rename_keys(
+    map: &mut Map<String, Value>,
+    renames: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut targets = BTreeSet::new();
+    for key in map.keys() {
+        let target = renames.get(key).cloned().unwrap_or_else(|| key.clone());
+        if !targets.insert(target.clone()) {
+            return Err(format!("rename to {target} collides; map left unchanged"));
+        }
+    }
+    let old = std::mem::take(map);
+    for (key, value) in old {
+        let target = renames.get(&key).cloned().unwrap_or_else(|| key.clone());
+        log::trace!("rename {key} to {target}");
+        map.insert(target, value);
+    }
+    Ok(())
+}
+
+/// Turns `local` and `prefixlen` into a validated CIDR `address`, keeping other fields.
+fn cidr_address(map: &mut Map<String, Value>) -> Result<(), String> {
+    let local = map
+        .get("local")
+        .and_then(Value::as_str)
+        .ok_or("cidr needs a string local")?
+        .to_owned();
+    let prefix = map
+        .get("prefixlen")
+        .and_then(Value::as_u64)
+        .ok_or("cidr needs an integer prefixlen")?;
+    let ip = local
+        .parse::<IpAddr>()
+        .map_err(|e| format!("local {local:?} is not an IP address: {e}"))?;
+    let maximum = if ip.is_ipv4() { 32 } else { 128 };
+    if prefix > maximum {
+        return Err(format!("prefixlen {prefix} exceeds {maximum} for {local}"));
+    }
+    if map.contains_key("address") {
+        return Err("cidr would overwrite address".to_owned());
+    }
+    map.remove("local");
+    map.remove("prefixlen");
+    map.insert(
+        "address".to_owned(),
+        Value::String(format!("{local}/{prefix}")),
+    );
+    log::trace!("cidr {local}/{prefix} kept {} fields", map.len());
+    Ok(())
+}
+
 /// Places every value below `value` in `out` under its keys joined on `separator`, refusing a key already there.
 fn flatten(
     out: &mut Map<String, Value>,
@@ -277,9 +369,13 @@ fn convert(step: &Shape, leaf: &mut Value, now: i64) -> Result<(), String> {
         Shape::Bytes if leaf.is_number() => return Ok(()),
         Shape::Bytes => bytes(&text)?,
         Shape::Ranges(by) => ranges(&text, by)?,
-        Shape::Nest(_) | Shape::Flatten(_) | Shape::Index(_) | Shape::Only(_) | Shape::Age => {
-            return Ok(());
-        }
+        Shape::Nest(_)
+        | Shape::Flatten(_)
+        | Shape::Index(_)
+        | Shape::Only(_)
+        | Shape::Rename(_)
+        | Shape::Cidr
+        | Shape::Age => return Ok(()),
     };
     Ok(())
 }
@@ -625,6 +721,86 @@ mod tests {
         let (facts, said) = shaped(json!([op(), {"index": "name"}]), json!({"name": "x"}));
         assert_eq!((facts, said.len()), (json!({"name": "x"}), 1), "{said:?}");
         assert!(serde_json::from_value::<Parse>(json!([op(), {"index": ""}])).is_err());
+    }
+
+    #[test]
+    fn rename_and_cidr_shape_addresses_and_validate_prefix_edges() {
+        let (facts, said) = shaped(
+            json!([
+                op(),
+                {"rename": {"addr_info": "addresses", "address": "mac", "operstate": "state"}, "at": "*"},
+                {"cidr": true, "at": "*.addresses"}
+            ]),
+            json!({"eth0": {
+                "ifname": "eth0", "address": "04:68:74:61:c9:a3", "operstate": "UP",
+                "mtu": 1500, "flags": ["PROMISC"],
+                "addr_info": [
+                    {"family": "inet", "local": "192.0.2.10", "prefixlen": 24, "scope": "global"},
+                    {"family": "inet6", "local": "2001:db8::1", "prefixlen": 128, "dynamic": true}
+                ]
+            }}),
+        );
+        assert_eq!(
+            facts,
+            json!({"eth0": {
+                "ifname": "eth0", "mac": "04:68:74:61:c9:a3", "state": "UP",
+                "mtu": 1500, "flags": ["PROMISC"],
+                "addresses": [
+                    {"family": "inet", "address": "192.0.2.10/24", "scope": "global"},
+                    {"family": "inet6", "address": "2001:db8::1/128", "dynamic": true}
+                ]
+            }})
+        );
+        assert!(said.is_empty(), "{said:?}");
+        for (local, prefix, expected) in [
+            ("192.0.2.1", 0, "192.0.2.1/0"),
+            ("192.0.2.1", 32, "192.0.2.1/32"),
+            ("2001:db8::1", 128, "2001:db8::1/128"),
+        ] {
+            let (facts, said) = shaped(
+                json!([op(), {"cidr": true, "at": "item"}]),
+                json!({"item": {"local": local, "prefixlen": prefix}}),
+            );
+            assert_eq!(facts["item"]["address"], json!(expected));
+            assert!(said.is_empty(), "{said:?}");
+        }
+        for (local, prefix) in [
+            ("192.0.2.1", -1),
+            ("192.0.2.1", 33),
+            ("2001:db8::1", 129),
+            ("not-an-ip", 24),
+        ] {
+            let (facts, said) = shaped(
+                json!([op(), {"cidr": true, "at": "item"}]),
+                json!({"item": {"local": local, "prefixlen": prefix}}),
+            );
+            assert!(facts["item"].get("address").is_none(), "{facts}");
+            assert_eq!(said.len(), 1, "{said:?}");
+        }
+        for item in [
+            json!({"prefixlen": 24}),
+            json!({"local": "192.0.2.1"}),
+            json!({"local": "192.0.2.1", "prefixlen": 24, "address": "old"}),
+        ] {
+            let original = json!({"item": item});
+            let (facts, said) = shaped(
+                json!([op(), {"cidr": true, "at": "item"}]),
+                original.clone(),
+            );
+            assert_eq!(facts, original);
+            assert_eq!(said.len(), 1, "{said:?}");
+        }
+        let original = json!({"a": 1, "b": 2});
+        let (facts, said) = shaped(json!([op(), {"rename": {"a": "b"}}]), original.clone());
+        assert_eq!(facts, original);
+        assert_eq!(said.len(), 1);
+        for steps in [
+            json!([op(), {"rename": {}}]),
+            json!([op(), {"rename": {"": "x"}}]),
+            json!([op(), {"cidr": false}]),
+        ] {
+            assert!(serde_json::from_value::<Parse>(steps).is_err());
+        }
     }
 
     #[test]

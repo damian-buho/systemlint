@@ -4,6 +4,7 @@
 
 //! Collector files: what to read, which plugin op parses it, where the facts land.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -325,6 +326,10 @@ pub enum Shape {
     Index(String),
     /// Only the values at these dotted paths kept, `*` matching every key of a map.
     Only(Vec<String>),
+    /// Map keys renamed by this map, with collisions diagnosed.
+    Rename(BTreeMap<String, String>),
+    /// Each `local`/`prefixlen` object into an `address` CIDR, keeping its other fields.
+    Cidr,
     /// Each duration or timestamp into the seconds it lies before now.
     Age,
 }
@@ -347,6 +352,8 @@ struct Entry {
     ranges: Option<String>,
     index: Option<String>,
     only: Option<Vec<String>>,
+    rename: Option<BTreeMap<String, String>>,
+    cidr: Option<bool>,
     age: Option<String>,
     at: Option<String>,
 }
@@ -419,6 +426,8 @@ impl TryFrom<Entry> for Step {
             e.ranges.is_some(),
             e.index.is_some(),
             e.only.is_some(),
+            e.rename.is_some(),
+            e.cidr.is_some(),
             e.age.is_some(),
         ];
         let kinds = usize::from(e.plugin.is_some() || e.op.is_some())
@@ -426,7 +435,7 @@ impl TryFrom<Entry> for Step {
             + usize::from(e.skip.is_some())
             + shapes.iter().filter(|s| **s).count();
         if kinds != 1 {
-            return Err("give exactly one of plugin with op, section, skip, nest, flatten, split, unit, ranges, index, only, age".to_owned());
+            return Err("give exactly one of plugin with op, section, skip, nest, flatten, split, unit, ranges, index, only, rename, cidr, age".to_owned());
         }
         if e.fields.is_some() && e.split.is_none() {
             return Err("fields names what split yields; give split".to_owned());
@@ -469,6 +478,31 @@ impl TryFrom<Entry> for Step {
             return Ok(Self::Tree(Tree {
                 at: e.at,
                 shape: Shape::Only(paths),
+            }));
+        }
+        if let Some(renames) = e.rename {
+            if renames.is_empty() {
+                return Err("rename names no keys".to_owned());
+            }
+            if renames
+                .keys()
+                .chain(renames.values())
+                .any(|key| key.is_empty())
+            {
+                return Err("rename keys and values must not be empty".to_owned());
+            }
+            return Ok(Self::Tree(Tree {
+                at: e.at,
+                shape: Shape::Rename(renames),
+            }));
+        }
+        if let Some(enabled) = e.cidr {
+            if !enabled {
+                return Err("cidr must be true".to_owned());
+            }
+            return Ok(Self::Tree(Tree {
+                at: e.at,
+                shape: Shape::Cidr,
             }));
         }
         if let Some(unit) = e.age {

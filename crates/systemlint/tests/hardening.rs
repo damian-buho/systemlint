@@ -6726,22 +6726,57 @@ fn grpck_promiscuous_links_and_an_unsynchronized_clock_fail_and_pass_at_their_ed
     };
     assert_eq!(grpck(0), Outcome::Pass);
     assert_eq!(grpck(2), Outcome::Fail);
-    let links = |text: &str| {
-        let run = Input::Exec(serde_json::from_value(json!({"argv": ["/usr/sbin/ip", "-o", "link", "show"], "exit": 0, "stdout": text, "stderr": ""})).unwrap());
-        let with = json!({"pattern": "^[0-9]+: (?P<key>[^:@ ]+)[^<]*<(?P<flags>[^>]*)>"});
-        let flags = systemlint_formats::r#match(&[run], with.as_object().unwrap())
-            .unwrap()
-            .facts;
-        let document = facts(&[("interfaces.flags", serde_json::to_value(flags).unwrap())]);
-        judge("interfaces", &document)
+    let links = |interfaces: Value| {
+        let run = Input::Exec(ExecInput {
+            argv: vec!["/usr/sbin/ip".into(), "-json".into(), "address".into()],
+            exit: 0,
+            stdout: interfaces.to_string(),
+            stderr: String::new(),
+        });
+        let collector = systemlint::collector::Collector::parse(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../collectors/interfaces.yaml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let reply = systemlint_formats::json(&[run], &collector.parse.with).unwrap();
+        let (mut collected, mut diagnostics) = (
+            Value::Object(reply.facts.into_iter().collect()),
+            reply.diagnostics,
+        );
+        systemlint::steps::tree(
+            &collector.parse.tree,
+            &mut collected,
+            &mut diagnostics,
+            "2026-12-17T00:00:00Z",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let document = facts(&[("interfaces", collected.clone())]);
+        let outcomes = judge("interfaces", &document)
             .into_iter()
             .map(|(_, s, o)| (s, o))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (collected, outcomes)
     };
+    let (collected, outcomes) = links(json!([
+        {"ifname": "eth0", "flags": ["BROADCAST", "MULTICAST", "PROMISC", "UP", "LOWER_UP"], "mtu": 1500, "address": "02:00:00:00:00:01", "operstate": "UP", "addr_info": [
+            {"family": "inet", "local": "192.0.2.10", "prefixlen": 24, "scope": "global"},
+            {"family": "inet6", "local": "2001:db8::1", "prefixlen": 128, "dynamic": true}
+        ]},
+        {"ifname": "vethcd8e246", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"], "mtu": 1500, "address": "02:00:00:00:00:02", "operstate": "UP", "addr_info": []}
+    ]));
     assert_eq!(
-        links(
-            "2: eth0: <BROADCAST,MULTICAST,PROMISC,UP,LOWER_UP> mtu 1500 qdisc fq state UP\n159: vethcd8e246@if2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master br0 state UP\n"
-        ),
+        collected["eth0"]["addresses"][0]["address"],
+        json!("192.0.2.10/24")
+    );
+    assert_eq!(
+        collected["eth0"]["addresses"][1]["address"],
+        json!("2001:db8::1/128")
+    );
+    assert_eq!(collected["eth0"]["addresses"][1]["dynamic"], json!(true));
+    assert_eq!(
+        outcomes,
         [
             ("eth0".to_owned(), Outcome::Fail),
             ("vethcd8e246".to_owned(), Outcome::Pass)

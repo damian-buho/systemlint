@@ -55,7 +55,7 @@ into: apt.sources
 | `parse` | the plugin op, or a list of [steps](#steps) holding exactly one op |
 | `parse.plugin` | the plugin name, `apt` for `systemlint-apt` |
 | `parse.op` | an op the plugin lists in `--describe` |
-| `parse.with` | the typed options of a family op (`kv`, `words`, `options`, `match`), passed in the request’s `with`; see [Family ops](#family-ops) |
+| `parse.with` | the typed options of a family op (`json`, `kv`, `words`, `options`, `match`), passed in the request’s `with`; see [Family ops](#family-ops) |
 | `into` | the dotted fact path the reply’s facts are placed at; never under `meta` or `collectors`, never overlapping another collector’s |
 
 `files`, `stat` and `exec` sit side by side under `read`; a collector uses
@@ -437,7 +437,10 @@ and the first line of `stderr`. `json` also takes `with.exit-mask`, a number
 from 1 to 255: an exit whose bits all lie in it is read as well, as smartctl
 sets bits 3 to 7 when a disk is failing and still prints its JSON, and
 `with.redact`, JSON Pointers into its facts that the core replaces with
-`[redacted]`, such as a disk’s `/serial_number`:
+`[redacted]`, such as a disk’s `/serial_number`. `with.key` names an object
+field used to key each item of a top-level JSON array; an item without a
+string or number key, or a repeated key, is a diagnostic and the first item
+wins:
 
 ```yaml
 id: mounts-json
@@ -617,6 +620,8 @@ was and is named in a diagnostic.
 | `ranges` | the separator between `a-b` or `a` items: a value into `[{from, to}]`, empty for an empty text, a range running backwards a diagnostic |
 | `index` | a field name: the list at `at` into a map keyed by each item’s string or number there, so `read.exec-from` and a rule’s `*` can bind it; an item without it, or repeating an earlier item’s, is dropped and named in a diagnostic |
 | `only` | dotted paths to keep, `*` a whole segment: every other key is dropped, so a config’s registry token never reaches the facts; the maps above a kept value stay, and a path nothing holds keeps nothing |
+| `rename` | a map of old keys to new keys at `at`: renames those keys and leaves every other key in place; a collision leaves the map unchanged and is a diagnostic |
+| `cidr` | `true`: each object at `at`, or each object in a list at `at`, with `local` and `prefixlen` becomes an `address` in CIDR form; `local` and `prefixlen` are removed, other fields stay, and IPv4 prefixes 0–32 and IPv6 prefixes 0–128 are validated |
 | `age` | `seconds`: each duration (ISO 8601 or words such as `7 days`) or timestamp or date into the seconds it lies before the run’s clock, a date read as the midnight after it as uv reads it; a value that is none stays as it is with a diagnostic |
 
 The kernel’s memory counters in bytes:
@@ -630,6 +635,11 @@ parse:
 into: memory.info
 live: true
 ```
+
+The live `interfaces` collector uses `with.key: ifname` for `ip -json address`,
+then `rename`, `cidr` and `only` to land `interfaces.<name>` with `flags`,
+`mtu`, `mac`, `state` and `addresses`. Each address keeps fields such as
+`family`, `scope` and IPv6 `dynamic` beside its CIDR `address`.
 
 ## Derived facts
 

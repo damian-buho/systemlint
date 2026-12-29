@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+id: interfaces
+live: true
+read:
+  exec: [/usr/sbin/ip, -json, address]
+parse:
+  - {plugin: formats, op: json, with: {key: ifname}}
+  - {rename: {addr_info: addresses, address: mac, operstate: state}, at: '*'}
+  - {cidr: true, at: '*.addresses'}
+  - {only: [flags, mtu, mac, state, addresses], at: '*'}
+into: interfaces

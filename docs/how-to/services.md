@@ -485,9 +485,11 @@ whose exposure score it does not reproduce.
 
 ### Promiscuous interfaces
 
-`interfaces/promiscuous` (Lynis NETW-3015) fails an interface whose flags,
-which the live `interfaces-flags` collector matches from `ip -o link show`,
-hold `PROMISC`. A bridge port counts promiscuity without the flag, so
+`interfaces/promiscuous` (Lynis NETW-3015) fails an interface whose `flags`
+list, collected by the live `interfaces` collector from `ip -json address`,
+holds `PROMISC`. The same `interfaces.<name>` facts carry MTU, MAC address,
+state and CIDR addresses with their metadata, including IPv6 `dynamic` for
+privacy extensions. A bridge port counts promiscuity without the flag, so
 Docker’s veth pairs pass.
 
 ### Services left open

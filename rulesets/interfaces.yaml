@@ -8,8 +8,8 @@ tags: [default]
 rules:
   interfaces/promiscuous:
     title: A network interface is in promiscuous mode
-    fact: interfaces.flags.*.flags
-    expect: {not: {pattern: "(^|,)PROMISC(,|$)"}}
+    fact: interfaces.*.flags
+    expect: {not: {contains: {const: PROMISC}}}
     severity: warning
     score: 4.0
     message: "{subject} has the PROMISC flag, so it hands every frame on its segment to whatever reads it, a sniffer left running or planted"
