@@ -58,6 +58,35 @@ pub struct Options {
     pub target: Option<Target>,
 }
 
+/// Plugin descriptions shared by every target in one collection run.
+#[derive(Clone, Default)]
+pub struct DescribeCache {
+    inner: std::sync::Arc<std::sync::Mutex<HashMap<String, Result<Describe, String>>>>,
+}
+
+impl DescribeCache {
+    fn get(&self, name: &str) -> Option<Result<Describe, String>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(name)
+            .cloned()
+    }
+
+    fn get_or_insert_with(
+        &self,
+        name: &str,
+        describe: impl FnOnce() -> Result<Describe, String>,
+    ) -> Result<Describe, String> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(name.to_owned())
+            .or_insert_with(describe)
+            .clone()
+    }
+}
+
 /// A container judged on its own: the process whose namespaces its commands join, and the `meta.subject` naming it.
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -139,7 +168,14 @@ impl HashKey {
 
 /// The facts document: `meta`, `collectors.<id>` outcomes, and every fact at the top level.
 pub fn collect(collectors: &[Collector], plugins: &[Plugin], options: &Options) -> Value {
-    collecting(collectors, plugins, options, None, &mut |_, _, _| {})
+    collecting(
+        collectors,
+        plugins,
+        options,
+        &DescribeCache::default(),
+        None,
+        &mut |_, _, _| {},
+    )
 }
 
 /// Like [`collect`], calling `progress` with the number done, the number to run and the id before each collector runs.
@@ -149,7 +185,24 @@ pub fn collect_reporting(
     options: &Options,
     progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Value {
-    collecting(collectors, plugins, options, None, progress)
+    collect_reporting_shared(
+        collectors,
+        plugins,
+        options,
+        &DescribeCache::default(),
+        progress,
+    )
+}
+
+/// Like [`collect_reporting`], sharing plugin descriptions with other targets in the run.
+pub fn collect_reporting_shared(
+    collectors: &[Collector],
+    plugins: &[Plugin],
+    options: &Options,
+    described: &DescribeCache,
+    progress: &mut dyn FnMut(usize, usize, &str),
+) -> Value {
+    collecting(collectors, plugins, options, described, None, progress)
 }
 
 /// Like [`collect`], running only the collectors whose facts `at` touches, and what they need or read from.
@@ -159,7 +212,25 @@ pub fn collect_touching(
     options: &Options,
     at: &str,
 ) -> Value {
-    collecting(collectors, plugins, options, Some(at), &mut |_, _, _| {})
+    collect_touching_shared(collectors, plugins, options, at, &DescribeCache::default())
+}
+
+/// Like [`collect_touching`], sharing plugin descriptions with other targets in the run.
+pub fn collect_touching_shared(
+    collectors: &[Collector],
+    plugins: &[Plugin],
+    options: &Options,
+    at: &str,
+    described: &DescribeCache,
+) -> Value {
+    collecting(
+        collectors,
+        plugins,
+        options,
+        described,
+        Some(at),
+        &mut |_, _, _| {},
+    )
 }
 
 /// The collection itself: every collector, or only those a query prefix `only` touches.
@@ -167,12 +238,12 @@ fn collecting(
     collectors: &[Collector],
     plugins: &[Plugin],
     options: &Options,
+    described: &DescribeCache,
     only: Option<&str>,
     progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Value {
     let now = rfc3339(options.now);
     let (mut facts, mut outcomes, mut versions) = (Map::new(), Map::new(), Map::new());
-    let mut described: HashMap<String, Result<Describe, String>> = HashMap::new();
     let mut planned = Vec::new();
     for (index, collector) in collectors.iter().enumerate() {
         let opt_in = if collector.read.image_config && options.image_config.is_none() {
@@ -239,15 +310,20 @@ fn collecting(
             continue;
         }
         match trail::scoped(&trail::collector(&collector.id), || {
-            plan(collector, plugins, &mut described)
+            plan(collector, plugins, described)
         }) {
             Ok((plugin, needs)) => {
                 versions.insert(
                     plugin.name.clone(),
                     Value::from(
-                        described[&plugin.name]
-                            .as_ref()
-                            .map(|d| d.version.clone())
+                        described
+                            .get(&plugin.name)
+                            .and_then(|describe| {
+                                describe
+                                    .as_ref()
+                                    .ok()
+                                    .map(|describe| describe.version.clone())
+                            })
                             .unwrap_or_default(),
                     ),
                 );
@@ -531,7 +607,7 @@ fn error(reason: String) -> Value {
 fn plan<'p>(
     collector: &Collector,
     plugins: &'p [Plugin],
-    described: &mut HashMap<String, Result<Describe, String>>,
+    described: &DescribeCache,
 ) -> Result<(&'p Plugin, Vec<String>), String> {
     let name = &collector.parse.plugin;
     let plugin = plugins.iter().find(|p| &p.name == name).ok_or_else(|| {
@@ -540,9 +616,9 @@ fn plan<'p>(
         )
     })?;
     let describe = described
-        .entry(name.clone())
-        .or_insert_with(|| runner::describe(name, &plugin.path, runner::DESCRIBE_TIMEOUT))
-        .as_ref()
+        .get_or_insert_with(name, || {
+            runner::describe(name, &plugin.path, runner::DESCRIBE_TIMEOUT)
+        })
         .map_err(|e| format!("plugin {name}: {e}"))?;
     let spec = describe
         .ops

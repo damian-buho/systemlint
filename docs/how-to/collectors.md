@@ -214,6 +214,8 @@ document, with a `reason` when it is not `ok`:
 | `error` | reading failed for any reason but a refusal, the plugin exited non-zero or replied with invalid JSON; the reason is kept |
 | `skipped` | the mode cannot run it, such as `exec` or `live` under `--root`, `image-config` without `--image-config`, `privileged` in an unprivileged run, or `network` without `--network`, a fact it needs or reads from whose collector was skipped (`needs fact sshd, which collector sshd skipped: …`), or the kernel refused a read (`can’t list /etc/cron.hourly without root`), or a `check` read its saved facts past their `ttl` (`expired: true`, its facts dropped); the reason is kept, `opt-in: true` marks an `image-config`, `network` or `containers` collector the run did not ask for, and `needs` names what would run it: `root`, `access` (refused even to root), `opt-in`, `live` (not `--root`) or `fresh` (newer facts), inherited by a collector that waited on it |
 
+Without `-v`, a collector that failed only because a needed collector failed adds no stderr line or debug trail. The root failure counts its dependents and lists every target, and plugin `--describe` answers are cached once per run across host and containers.
+
 An `ok` collector also records its `plugin` and `op`, the plugin’s
 `diagnostics`, under `redacted` the JSON Pointers of the values the plugin
 marked secret, which are replaced by `[redacted]` in every output, and under

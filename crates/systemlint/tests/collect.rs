@@ -909,6 +909,49 @@ fn an_absent_program_reaches_the_plugin_as_exit_127_beside_a_path() {
 }
 
 #[test]
+fn describe_is_shared_across_collection_targets() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("describe-cache-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("describe.log");
+    let path = dir.join("counted");
+    let describe = r#"{"name":"counted","version":"1","protocol":1,"ops":[{"op":"parse"}]}"#;
+    let body = format!(
+        "#!/bin/sh\nif [ \"$1\" = --describe ]; then printf 'describe\\n' >> '{log}'; printf '%s\\n' '{describe}'; exit 0; fi\nprintf '%s\\n' '{{\"facts\":{{}}}}'\n",
+        log = log.display()
+    );
+    let temporary = dir.join("counted.tmp");
+    std::fs::write(&temporary, body).unwrap();
+    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&temporary, &path).unwrap();
+    let plugins = [Plugin {
+        name: "counted".to_owned(),
+        path,
+    }];
+    let c = collector("id: counted\nparse: {plugin: counted, op: parse}\ninto: counted\n");
+    let cache = systemlint::collect::DescribeCache::default();
+    for _ in 0..2 {
+        let doc = systemlint::collect::collect_reporting_shared(
+            std::slice::from_ref(&c),
+            &plugins,
+            &options(false),
+            &cache,
+            &mut |_, _, _| {},
+        );
+        assert_eq!(doc["collectors"]["counted"]["status"], "ok", "{doc}");
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    let _ = systemlint::collect::collect_reporting_shared(
+        std::slice::from_ref(&c),
+        &plugins,
+        &options(false),
+        &systemlint::collect::DescribeCache::default(),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
+}
+
+#[test]
 fn needs_order_the_run_and_carry_the_facts() {
     let derive = collector("id: derive\nparse: {plugin: seer, op: codename}\ninto: apt.codename\n");
     let base = collector("id: base\nparse: {plugin: base, op: release}\ninto: os.release\n");

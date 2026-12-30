@@ -628,14 +628,19 @@ fn gather(
     );
     let started = Instant::now();
     let status = !quiet && !log::log_enabled!(log::Level::Debug) && std::io::stderr().is_terminal();
+    let described = collect::DescribeCache::default();
+    let collection = Collection {
+        collectors: &collectors,
+        plugins: &plugins,
+        described: &described,
+    };
     let mut document = match only {
         Some(at) => {
             log::debug!("query {at:?}: running only the collectors it touches");
-            collect::collect_touching(&collectors, &plugins, &options, at)
+            collect::collect_touching_shared(&collectors, &plugins, &options, at, &described)
         }
         None => collected(
-            &collectors,
-            &plugins,
+            &collection,
             &options,
             status,
             &options.root.path().display().to_string(),
@@ -643,8 +648,7 @@ fn gather(
     };
     if options.containers && only.is_none() {
         containers(
-            &collectors,
-            &plugins,
+            &collection,
             &options,
             &config.collect.container,
             &mut document,
@@ -670,15 +674,8 @@ fn gather(
                 .join(", ")
         ));
     }
-    for (target, id, outcome) in errors(&document) {
-        let place = target.map(|t| format!(" in {t}")).unwrap_or_default();
-        note(traced(
-            &trail::collector(id),
-            format!(
-                "collector {id}{place}: {}",
-                outcome["reason"].as_str().unwrap_or_default()
-            ),
-        ));
+    for line in failure_lines(&document) {
+        note(line);
     }
     Ok((document, refusals.is_empty()))
 }
@@ -704,23 +701,158 @@ fn errors(document: &Value) -> Vec<(Option<&str>, &str, &Value)> {
         .collect()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Failure {
+    id: String,
+    reason: String,
+    targets: Vec<Option<String>>,
+    dependents: usize,
+}
+
+fn needed_by(outcome: &Value) -> Option<&str> {
+    let reason = outcome["reason"].as_str()?;
+    let rest = reason.strip_prefix("needs fact ")?;
+    let (_, producer) = rest.rsplit_once(", and collector ")?;
+    producer.strip_suffix(" finished error")
+}
+
+fn root_cause(document: &Value, id: &str) -> String {
+    let mut root = id.to_owned();
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.insert(root.clone()) {
+        let Some(producer) = needed_by(&document["collectors"][root.as_str()]) else {
+            break;
+        };
+        if document["collectors"][producer]["status"] != "error" {
+            break;
+        }
+        root = producer.to_owned();
+    }
+    root
+}
+
+fn failures(document: &Value) -> Vec<Failure> {
+    let mut found: Vec<Failure> = Vec::new();
+    let documents = std::iter::once((None, document)).chain(
+        document["targets"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, doc)| (Some(key.as_str()), doc)),
+    );
+    for (target, doc) in documents {
+        let empty = serde_json::Map::new();
+        let collectors = doc["collectors"].as_object().unwrap_or(&empty);
+        let roots: std::collections::BTreeMap<String, String> = collectors
+            .iter()
+            .filter(|(_, outcome)| outcome["status"] == "error")
+            .map(|(id, _)| (id.clone(), root_cause(doc, id)))
+            .collect();
+        let mut dependents = std::collections::BTreeMap::<String, usize>::new();
+        for (id, root) in &roots {
+            if root != id {
+                *dependents.entry(root.clone()).or_default() += 1;
+            }
+        }
+        for (id, outcome) in collectors
+            .iter()
+            .filter(|(_, outcome)| outcome["status"] == "error")
+        {
+            let root = &roots[id];
+            if root != id {
+                continue;
+            }
+            let reason = outcome["reason"].as_str().unwrap_or_default();
+            let target = target.map(str::to_owned);
+            if let Some(failure) = found
+                .iter_mut()
+                .find(|failure| failure.id.as_str() == root.as_str() && failure.reason == reason)
+            {
+                failure.targets.push(target);
+                failure.dependents += dependents.get(root).copied().unwrap_or(0);
+            } else {
+                found.push(Failure {
+                    id: root.clone(),
+                    reason: reason.to_owned(),
+                    targets: vec![target],
+                    dependents: dependents.get(root).copied().unwrap_or(0),
+                });
+            }
+        }
+    }
+    found
+}
+
+fn failure_line(failure: &Failure) -> String {
+    let place = match failure.targets.as_slice() {
+        [] | [None] => String::new(),
+        [Some(target)] => format!(" in {target}"),
+        targets => {
+            let names = targets
+                .iter()
+                .map(|target| target.as_deref().unwrap_or("host"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(" in {names}")
+        }
+    };
+    let dependents = match failure.dependents {
+        0 => String::new(),
+        1 => "; 1 collector depends on it".to_owned(),
+        count => format!("; {count} collectors depend on it"),
+    };
+    let reason = failure
+        .reason
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "collector {}{}: {}{}. Check the collector configuration and run with -v for more detail.",
+        failure.id,
+        place,
+        reason.trim_end_matches('.'),
+        dependents
+    )
+}
+
+fn failure_lines(document: &Value) -> Vec<String> {
+    let lines = failures(document)
+        .iter()
+        .map(|failure| traced(&trail::collector(&failure.id), failure_line(failure)))
+        .collect::<Vec<_>>();
+    for (_, id, _) in errors(document) {
+        trail::take(&trail::collector(id));
+    }
+    lines
+}
+
+struct Collection<'a> {
+    collectors: &'a [collector::Collector],
+    plugins: &'a [discovery::Plugin],
+    described: &'a collect::DescribeCache,
+}
+
 /// One collection, with a `Collecting` line on stderr naming `what` when `status` is on.
-fn collected(
-    collectors: &[collector::Collector],
-    plugins: &[discovery::Plugin],
-    options: &Options,
-    status: bool,
-    what: &str,
-) -> Value {
+fn collected(collection: &Collection, options: &Options, status: bool, what: &str) -> Value {
+    let (collectors, plugins, described) = (
+        collection.collectors,
+        collection.plugins,
+        collection.described,
+    );
     if status {
         eprint!("Collecting from {what}…");
     }
-    let document =
-        collect::collect_reporting(collectors, plugins, options, &mut |done, total, id| {
+    let document = collect::collect_reporting_shared(
+        collectors,
+        plugins,
+        options,
+        described,
+        &mut |done, total, id| {
             if status {
                 eprint!("\r\x1b[KCollecting from {what} {}/{total}: {id}…", done + 1);
             }
-        });
+        },
+    );
     if status {
         eprint!("\r\x1b[K");
     }
@@ -729,14 +861,18 @@ fn collected(
 
 /// Collects every running container into `document`’s `targets`, keyed as [`targets::Found`] keys it, or says why none was.
 fn containers(
-    collectors: &[collector::Collector],
-    plugins: &[discovery::Plugin],
+    collection: &Collection,
     host: &Options,
     wanted: &[String],
     document: &mut Value,
     status: bool,
     quiet: bool,
 ) {
+    let (collectors, plugins, described) = (
+        collection.collectors,
+        collection.plugins,
+        collection.described,
+    );
     let refused = match (host.live, host.privileged) {
         (false, _) => Some(format!(
             "reads running containers on the live host only, and --root {} was given",
@@ -836,10 +972,11 @@ fn containers(
                         break;
                     };
                     log::debug!("container {key}: collecting");
-                    let collected = collect::collect_reporting(
+                    let collected = collect::collect_reporting_shared(
                         collectors,
                         plugins,
                         &options,
+                        described,
                         &mut |_, _, _| {},
                     );
                     let Ok(mut documents) = done.lock() else {
@@ -1752,6 +1889,56 @@ mod tests {
             .map(|(target, id, _)| (target, id))
             .collect();
         assert_eq!(found, [(None, "bad"), (Some("c1"), "worse")]);
+    }
+
+    #[test]
+    fn failures_group_root_causes_and_count_transitive_dependents() {
+        let doc = serde_json::json!({
+            "collectors": {
+                "bad": {"status": "error", "reason": "x"},
+                "worse": {"status": "error", "reason": "needs fact os.release, and collector bad finished error"},
+                "last": {"status": "error", "reason": "needs fact apt.codename, and collector worse finished error"}
+            },
+            "targets": {
+                "c1": {"collectors": {
+                    "bad": {"status": "error", "reason": "x"},
+                    "worse": {"status": "error", "reason": "needs fact os.release, and collector bad finished error"}
+                }},
+                "c2": {"collectors": {"other": {"status": "error", "reason": "y"}}}
+            }
+        });
+        let found = failures(&doc);
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert_eq!(found[0].id, "bad");
+        assert_eq!(found[0].targets, vec![None, Some("c1".to_owned())]);
+        assert_eq!(found[0].dependents, 3);
+        assert_eq!(found[1].id, "other");
+        assert_eq!(found[1].targets, vec![Some("c2".to_owned())]);
+        let line = failure_line(&found[0]);
+        assert!(line.contains("in host, c1"), "{line}");
+        assert!(line.contains("3 collectors depend on it"), "{line}");
+        assert!(line.contains("Check the collector configuration"), "{line}");
+        assert!(!line.contains("worse"), "{line}");
+    }
+
+    #[test]
+    fn failure_lines_keep_root_trail_and_drain_dependents() {
+        let doc = serde_json::json!({
+            "collectors": {
+                "root-test": {"status": "error", "reason": "x"},
+                "dependent-test": {"status": "error", "reason": "needs fact os.release, and collector root-test finished error"}
+            }
+        });
+        let _ = systemlint::trail::take("collector root-test");
+        let _ = systemlint::trail::take("collector dependent-test");
+        systemlint::trail::keep("collector root-test", "root debug".to_owned());
+        systemlint::trail::keep("collector dependent-test", "dependent debug".to_owned());
+        let lines = failure_lines(&doc);
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(lines[0].contains("root debug"), "{lines:#?}");
+        assert!(!lines[0].contains("dependent debug"), "{lines:#?}");
+        assert!(systemlint::trail::take("collector dependent-test").is_empty());
+        let _ = systemlint::trail::take("collector root-test");
     }
 
     #[test]
