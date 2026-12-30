@@ -1435,6 +1435,89 @@ fn a_partial_collector_keeps_what_it_may_read_and_names_the_rest() {
 }
 
 #[test]
+fn process_collectors_keep_readable_processes_beside_a_refused_file() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("process-partial-{}", std::process::id()));
+    for pid in [1, 2] {
+        let process = dir.join(format!("proc/{pid}"));
+        std::fs::create_dir_all(&process).unwrap();
+        for (name, body) in [
+            ("cgroup", "0::/system.slice/app.service\n"),
+            ("stat", "2 (app) S 1 1\n"),
+            ("environ", "A=1\0"),
+            ("maps", "1-2 r-xp 0 08:01 2 /usr/bin/app\n"),
+        ] {
+            let path = process.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+    for name in ["environ", "maps"] {
+        std::fs::set_permissions(
+            dir.join(format!("proc/1/{name}")),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+    }
+    let options = Options {
+        root: Root::open(&dir).unwrap(),
+        containers: true,
+        ..options(true)
+    };
+    for (id, refused, query) in [
+        ("env-processes", "/proc/1/environ", "env.*.*.vars"),
+        ("env-containers", "/proc/1/environ", "env.*.*.vars"),
+        (
+            "processes-services",
+            "/proc/1/maps",
+            "processes.services.*.replaced",
+        ),
+    ] {
+        let c = Collector::parse(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../collectors/{id}.yaml")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (inputs, unreadable) = read_partial(&c, &options, &Named::default()).unwrap();
+        let paths: Vec<&str> = inputs
+            .iter()
+            .filter_map(|input| match input {
+                systemlint_protocol::Input::File(file) => Some(file.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            paths.iter().any(|path| path.starts_with("/proc/2/")),
+            "{id}: readable process missing from {paths:?}"
+        );
+        assert_eq!(
+            unreadable.get(refused).map(String::as_str),
+            Some("permission denied"),
+            "{id}: {unreadable:?}"
+        );
+        let document = json!({
+            "env": {"processes": {}, "containers": {}},
+            "processes": {"services": {}},
+            "collectors": {id: {"status": "ok", "into": c.into, "unreadable": unreadable}}
+        });
+        let bounds = systemlint::judge::query(&document, query).unwrap();
+        assert!(
+            bounds.iter().any(|bound| matches!(
+                bound,
+                systemlint::judge::Bound::Unreadable { path, .. }
+                    if path.contains(refused)
+            )),
+            "{id}: {bounds:?}"
+        );
+    }
+}
+
+#[test]
 fn a_containers_collector_runs_only_when_asked() {
     let yaml = "id: optin\ncontainers: true\nread:\n  files: [/etc/os-release]\nparse: {plugin: optin, op: parse}\ninto: optin\n";
     let off = collect(&[collector(yaml)], &plugins(), &options(false));

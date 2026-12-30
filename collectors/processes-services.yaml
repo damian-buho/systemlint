@@ -10,3 +10,4 @@ read:
   files: [/proc/*/cgroup, /proc/*/maps]
 parse: {plugin: proc, op: services}
 into: processes.services
+partial: true

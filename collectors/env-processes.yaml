@@ -9,3 +9,4 @@ read:
   files: [/proc/*/environ, /proc/*/cgroup, /proc/*/stat]
 parse: {plugin: env, op: processes}
 into: env.processes
+partial: true

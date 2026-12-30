@@ -10,3 +10,4 @@ read:
   files: [/proc/*/environ, /proc/*/cgroup, /proc/*/stat, /var/lib/docker/containers/*/config.v2.json]
 parse: {plugin: env, op: containers}
 into: env.containers
+partial: true
