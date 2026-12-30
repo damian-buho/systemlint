@@ -492,6 +492,15 @@ state and CIDR addresses with their metadata, including IPv6 `dynamic` for
 privacy extensions. A bridge port counts promiscuity without the flag, so
 Docker’s veth pairs pass.
 
+### Interface addresses, MTU and MAC addresses
+
+`interfaces/loopback-address` fails a non-loopback interface with a `127/8` or
+`::1/128` address. `interfaces/ipv6-mtu` fails an IPv6 interface below the
+RFC 8200 minimum MTU of 1280; 1280 passes. `interfaces/mac-unique` compares
+MAC addresses only on active, independent Ethernet interfaces. Links with a
+master, link index, network-namespace link or virtual flags are skipped, so
+bonds, VLANs, veth pairs and tunnels do not produce duplicate-MAC findings.
+
 ### Services left open
 
 Each ruleset applies where its server is on disk (`redis-binary`,

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
-description: Network interfaces put in promiscuous mode, which reads traffic meant for other hosts
+description: Network interface flags, addresses, MTU and MAC configuration
 topic: Network
 tags: [default]
 rules:
@@ -22,3 +22,72 @@ rules:
     references:
       - {title: Lynis NETW-3015, url: "https://cisofy.com/lynis/controls/NETW-3015/"}
     tags: [network, lynis]
+  interfaces/loopback-address:
+    title: A non-loopback interface has a loopback address
+    fact: interfaces.*.addresses
+    when:
+      interfaces.*.flags: {not: {contains: {const: LOOPBACK}}}
+    expect:
+      not:
+        contains:
+          required: [address]
+          properties:
+            address: {pattern: '^(127[.]|::1/)'}
+    severity: warning
+    score: 4.0
+    message: "{subject} has a loopback address, so local traffic can leave through a non-loopback interface"
+    rationale: a loopback address belongs to the local host, not a network link, and can misroute traffic or expose a local service
+    fix: remove the loopback address from {subject}
+    docs: https://man7.org/linux/man-pages/man8/ip-address.8.html
+    tags: [network]
+  interfaces/ipv6-mtu:
+    title: An IPv6 interface has an MTU below 1280
+    fact: interfaces.*.mtu
+    when:
+      interfaces.*.addresses:
+        contains:
+          required: [family, address]
+          properties: {family: {const: inet6}}
+      interfaces.*.flags: {not: {contains: {const: LOOPBACK}}}
+    expect: {minimum: 1280}
+    severity: warning
+    score: 4.0
+    message: "{subject} has MTU {got}, below the IPv6 minimum of 1280, so IPv6 traffic needs fragmentation or encapsulation"
+    rationale: links below the IPv6 minimum cannot carry the required packet size without fragmentation or a tunnel
+    fix: increase {subject}’s MTU to at least 1280, or use an IPv6-capable tunnel
+    docs: "https://www.rfc-editor.org/rfc/rfc8200#section-5"
+    references:
+      - {title: RFC 8200 Section 5, url: "https://www.rfc-editor.org/rfc/rfc8200#section-5"}
+    tags: [network]
+  interfaces/mac-unique:
+    title: Active Ethernet interfaces share a MAC address
+    fact: interfaces.*.mac
+    when:
+      interfaces.*.state: {const: UP}
+      interfaces.*.link_type: {const: ether}
+      interfaces.*.flags:
+        allOf:
+          - {contains: {const: BROADCAST}}
+          - {contains: {const: MULTICAST}}
+          - {contains: {const: UP}}
+          - {contains: {const: LOWER_UP}}
+          - {not: {contains: {const: LOOPBACK}}}
+          - {not: {contains: {const: POINTOPOINT}}}
+          - {not: {contains: {const: NOARP}}}
+          - {not: {contains: {const: MASTER}}}
+          - {not: {contains: {const: SLAVE}}}
+      interfaces.*:
+        not:
+          anyOf:
+            - {required: [master]}
+            - {required: [link_index]}
+            - {required: [link_netnsid]}
+            - {required: [iflink]}
+    unique: true
+    severity: warning
+    score: 4.5
+    message: "{subject} shares MAC {got} with {others}, so neighbour discovery can deliver traffic to the wrong interface"
+    rationale: two active Ethernet interfaces with one MAC make neighbour discovery and return traffic ambiguous
+    fix: assign a unique MAC address to {subject}
+    docs: https://man7.org/linux/man-pages/man8/ip-link.8.html
+    tags: [network]

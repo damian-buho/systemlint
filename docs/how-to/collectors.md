@@ -638,8 +638,10 @@ live: true
 
 The live `interfaces` collector uses `with.key: ifname` for `ip -json address`,
 then `rename`, `cidr` and `only` to land `interfaces.<name>` with `flags`,
-`mtu`, `mac`, `state` and `addresses`. Each address keeps fields such as
-`family`, `scope` and IPv6 `dynamic` beside its CIDR `address`.
+`mtu`, `mac`, `state`, `addresses`, and link metadata (`link_type`, `master`,
+`link_index`, `link_netnsid`, `iflink`). The metadata lets rules skip virtual
+links when comparing MAC addresses. Each address keeps fields such as `family`,
+`scope` and IPv6 `dynamic` beside its CIDR `address`.
 
 ## Derived facts
 

@@ -3447,6 +3447,30 @@ org:
               - iso
               - nist
             title: ~/.ssh is more open than 0700
+          - id: interfaces/ipv6-mtu
+            ruleset: interfaces
+            score: 4.0
+            severity: warning
+            tags:
+              - default
+              - network
+            title: An IPv6 interface has an MTU below 1280
+          - id: interfaces/loopback-address
+            ruleset: interfaces
+            score: 4.0
+            severity: warning
+            tags:
+              - default
+              - network
+            title: A non-loopback interface has a loopback address
+          - id: interfaces/mac-unique
+            ruleset: interfaces
+            score: 4.5
+            severity: warning
+            tags:
+              - default
+              - network
+            title: Active Ethernet interfaces share a MAC address
           - id: interfaces/promiscuous
             ruleset: interfaces
             score: 4.0

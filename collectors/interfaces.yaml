@@ -10,5 +10,5 @@ parse:
   - {plugin: formats, op: json, with: {key: ifname}}
   - {rename: {addr_info: addresses, address: mac, operstate: state}, at: '*'}
   - {cidr: true, at: '*.addresses'}
-  - {only: [flags, mtu, mac, state, addresses], at: '*'}
+  - {only: [flags, mtu, mac, state, addresses, link_type, master, link_index, link_netnsid, iflink], at: '*'}
 into: interfaces

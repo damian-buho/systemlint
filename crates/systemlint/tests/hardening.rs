@@ -5767,6 +5767,36 @@ fn the(rule: &str, document: &Value) -> Outcome {
     found[0]
 }
 
+fn interface_run(interfaces: Value) -> (Value, Value) {
+    let run = Input::Exec(ExecInput {
+        argv: vec!["/usr/sbin/ip".into(), "-json".into(), "address".into()],
+        exit: 0,
+        stdout: interfaces.to_string(),
+        stderr: String::new(),
+    });
+    let collector = systemlint::collector::Collector::parse(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../collectors/interfaces.yaml"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let reply = systemlint_formats::json(&[run], &collector.parse.with).unwrap();
+    let (mut collected, mut diagnostics) = (
+        Value::Object(reply.facts.into_iter().collect()),
+        reply.diagnostics,
+    );
+    systemlint::steps::tree(
+        &collector.parse.tree,
+        &mut collected,
+        &mut diagnostics,
+        "2026-12-17T00:00:00Z",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let document = facts(&[("interfaces", collected.clone())]);
+    (collected, document)
+}
+
 #[test]
 fn tools_the_stig_asks_for_fail_off_disk_or_off_and_pass_once_present_and_running() {
     let on = json!({"/usr/sbin/x": {"kind": "file"}});
@@ -6727,34 +6757,10 @@ fn grpck_promiscuous_links_and_an_unsynchronized_clock_fail_and_pass_at_their_ed
     assert_eq!(grpck(0), Outcome::Pass);
     assert_eq!(grpck(2), Outcome::Fail);
     let links = |interfaces: Value| {
-        let run = Input::Exec(ExecInput {
-            argv: vec!["/usr/sbin/ip".into(), "-json".into(), "address".into()],
-            exit: 0,
-            stdout: interfaces.to_string(),
-            stderr: String::new(),
-        });
-        let collector = systemlint::collector::Collector::parse(
-            &std::fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../collectors/interfaces.yaml"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let reply = systemlint_formats::json(&[run], &collector.parse.with).unwrap();
-        let (mut collected, mut diagnostics) = (
-            Value::Object(reply.facts.into_iter().collect()),
-            reply.diagnostics,
-        );
-        systemlint::steps::tree(
-            &collector.parse.tree,
-            &mut collected,
-            &mut diagnostics,
-            "2026-12-17T00:00:00Z",
-        );
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let document = facts(&[("interfaces", collected.clone())]);
+        let (collected, document) = interface_run(interfaces);
         let outcomes = judge("interfaces", &document)
             .into_iter()
+            .filter(|(rule, _, _)| rule == "interfaces/promiscuous")
             .map(|(_, s, o)| (s, o))
             .collect::<Vec<_>>();
         (collected, outcomes)
@@ -6802,6 +6808,76 @@ fn grpck_promiscuous_links_and_an_unsynchronized_clock_fail_and_pass_at_their_ed
         Outcome::Skip,
         "time sync off is another rule’s finding"
     );
+}
+
+#[test]
+fn interface_address_mtu_and_mac_rules_fail_at_their_edges() {
+    let (collected, document) = interface_run(json!([
+        {"ifname": "eth0", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"], "mtu": 1279, "address": "02:00:00:00:00:01", "operstate": "UP", "link_type": "ether", "addr_info": [
+            {"family": "inet6", "local": "2001:db8::1", "prefixlen": 64, "scope": "global"}
+        ]},
+        {"ifname": "eth1", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"], "mtu": 1280, "address": "02:00:00:00:00:01", "operstate": "UP", "link_type": "ether", "addr_info": [
+            {"family": "inet", "local": "127.0.0.1", "prefixlen": 8, "scope": "host"}
+        ]},
+        {"ifname": "eth2", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"], "mtu": 1500, "address": "02:00:00:00:00:03", "operstate": "UP", "link_type": "ether", "addr_info": [
+            {"family": "inet6", "local": "2001:db8::2", "prefixlen": 64, "scope": "global"}
+        ]},
+        {"ifname": "eth3", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"], "mtu": 1280, "address": "02:00:00:00:00:04", "operstate": "UP", "link_type": "ether", "addr_info": [
+            {"family": "inet6", "local": "::1", "prefixlen": 128, "scope": "host"}
+        ]},
+        {"ifname": "lo", "flags": ["LOOPBACK", "UP", "LOWER_UP"], "mtu": 65536, "address": "00:00:00:00:00:00", "operstate": "UNKNOWN", "link_type": "loopback", "addr_info": [
+            {"family": "inet", "local": "127.0.0.1", "prefixlen": 8, "scope": "host"},
+            {"family": "inet6", "local": "::1", "prefixlen": 128, "scope": "host"}
+        ]},
+        {"ifname": "veth0", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"], "mtu": 1500, "address": "02:00:00:00:00:01", "operstate": "UP", "link_type": "ether", "link_index": 7, "link_netnsid": 9, "iflink": 7, "master": "br0", "addr_info": []}
+    ]));
+    assert_eq!(collected["eth0"]["link_type"], json!("ether"));
+    assert_eq!(collected["veth0"]["link_index"], json!(7));
+    assert_eq!(collected["veth0"]["link_netnsid"], json!(9));
+    assert_eq!(collected["veth0"]["iflink"], json!(7));
+    assert_eq!(collected["veth0"]["master"], json!("br0"));
+    let outcome = |rule: &str, subject: &str| {
+        let found: Vec<_> = judge("interfaces", &document)
+            .into_iter()
+            .filter(|(candidate, name, _)| candidate == rule && name == subject)
+            .map(|(_, _, outcome)| outcome)
+            .collect();
+        assert_eq!(found.len(), 1, "{rule} {subject}: {found:?}");
+        found[0]
+    };
+    assert_eq!(
+        outcome("interfaces/loopback-address", "eth0"),
+        Outcome::Pass
+    );
+    assert_eq!(
+        outcome("interfaces/loopback-address", "eth1"),
+        Outcome::Fail
+    );
+    assert_eq!(
+        outcome("interfaces/loopback-address", "eth2"),
+        Outcome::Pass
+    );
+    assert_eq!(
+        outcome("interfaces/loopback-address", "eth3"),
+        Outcome::Fail
+    );
+    assert_eq!(outcome("interfaces/loopback-address", "lo"), Outcome::Skip);
+    assert_eq!(
+        outcome("interfaces/loopback-address", "veth0"),
+        Outcome::Pass
+    );
+    assert_eq!(outcome("interfaces/ipv6-mtu", "eth0"), Outcome::Fail);
+    assert_eq!(outcome("interfaces/ipv6-mtu", "eth1"), Outcome::Skip);
+    assert_eq!(outcome("interfaces/ipv6-mtu", "eth2"), Outcome::Pass);
+    assert_eq!(outcome("interfaces/ipv6-mtu", "eth3"), Outcome::Pass);
+    assert_eq!(outcome("interfaces/ipv6-mtu", "lo"), Outcome::Skip);
+    assert_eq!(outcome("interfaces/ipv6-mtu", "veth0"), Outcome::Skip);
+    assert_eq!(outcome("interfaces/mac-unique", "eth0"), Outcome::Fail);
+    assert_eq!(outcome("interfaces/mac-unique", "eth1"), Outcome::Fail);
+    assert_eq!(outcome("interfaces/mac-unique", "eth2"), Outcome::Pass);
+    assert_eq!(outcome("interfaces/mac-unique", "eth3"), Outcome::Pass);
+    assert_eq!(outcome("interfaces/mac-unique", "lo"), Outcome::Skip);
+    assert_eq!(outcome("interfaces/mac-unique", "veth0"), Outcome::Skip);
 }
 
 #[test]
