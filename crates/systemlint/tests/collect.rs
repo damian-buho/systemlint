@@ -912,6 +912,7 @@ fn an_absent_program_reaches_the_plugin_as_exit_127_beside_a_path() {
 fn describe_is_shared_across_collection_targets() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("describe-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let log = dir.join("describe.log");
     let path = dir.join("counted");
