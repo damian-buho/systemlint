@@ -82,6 +82,9 @@ rules:
   timesync/stig-chrony-missing:
     title: chrony is not the time daemon
     fact: systemd.state
+    when:
+      meta.subject.kind: {not: {const: container}}
+      os.init: {not: {minProperties: 1, additionalProperties: {not: {contains: {enum: [systemd, init, openrc-init, runit]}}}}}
     expect: {required: [chrony.service], properties: {chrony.service: *installed}}
     severity: info
     score: 1.0

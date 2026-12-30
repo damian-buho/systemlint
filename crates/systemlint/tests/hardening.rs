@@ -122,6 +122,7 @@ thread_local! {
 // `document` on a host booted by systemd with cron installed, and journald when it has journald facts, unless it says otherwise.
 fn hosted(document: &Value) -> Value {
     let mut hosted = json!({
+        "meta": {"subject": {"kind": "host"}},
         "os": {"init": {"/proc/1/comm": ["systemd"]}},
         "cron": {"binary": {"/usr/sbin/cron": {"exists": true, "kind": "file"}}},
     });
@@ -7136,4 +7137,109 @@ fn a_blank_or_missing_issue_fails_the_stig_banner() {
     );
     assert_eq!(issue(json!({"/etc/issue": ["", "  "]})), Outcome::Fail);
     assert_eq!(issue(json!({"/etc/issue.net": ["Notice"]})), Outcome::Fail);
+}
+
+#[test]
+fn host_only_presence_rules_skip_containers_and_entrypoints_but_not_offline_roots() {
+    let comm = |name: &str| json!({"/proc/1/comm": [name]});
+    let document = |into: &str, kind: &str, init: Value| {
+        let mut document = facts(&[(into, json!({}))]);
+        document["meta"] = json!({"subject": {"kind": kind}});
+        document["os"] = json!({"init": init});
+        document
+    };
+    for (rule, into) in [
+        ("ssh/stig-not-installed", "ssh.binary"),
+        ("sudo/not-installed", "sudo.binary"),
+        ("session-lock/no-vlock", "session-lock.vlock"),
+        ("ufw/not-installed", "ufw.binary"),
+        ("timesync/stig-chrony-missing", "systemd.state"),
+    ] {
+        assert_eq!(
+            the(rule, &document(into, "container", comm("systemd"))),
+            Outcome::Skip,
+            "{rule} on a container"
+        );
+        assert_eq!(
+            the(rule, &document(into, "host", comm("tini"))),
+            Outcome::Skip,
+            "{rule} behind an entrypoint"
+        );
+        assert_eq!(
+            the(rule, &document(into, "root", json!({}))),
+            Outcome::Fail,
+            "{rule} on an offline root"
+        );
+        assert_eq!(
+            the(rule, &document(into, "host", comm("systemd"))),
+            Outcome::Fail,
+            "{rule} on a real host"
+        );
+    }
+}
+
+#[test]
+fn mount_remedies_follow_the_target_and_separate_mounts_stay_on_hosts() {
+    let comm = |name: &str| json!({"/proc/1/comm": [name]});
+    let document = |kind: &str, init: Value| {
+        let mut document = json!({
+            "mounts": {"active": {
+                "/dev/shm": {"options": ["rw"]},
+                "/tmp": {"options": ["rw"]}
+            }},
+            "collectors": {"mounts-active": {"status": "ok", "into": "mounts.active"}}
+        });
+        document["meta"] = json!({"subject": {"kind": kind}});
+        document["os"] = json!({"init": init});
+        document
+    };
+    let remedy = |document: &Value, rule: &str| {
+        checks("mounts", document)
+            .into_iter()
+            .find(|check| check.rule == rule && check.subject_label() == "/dev/shm")
+            .unwrap()
+            .fix
+            .unwrap()
+            .text()
+    };
+    for (kind, init) in [("container", comm("systemd")), ("host", comm("tini"))] {
+        let document = document(kind, init);
+        for rule in ["mounts/nosuid", "mounts/nodev", "mounts/noexec"] {
+            let text = remedy(&document, rule);
+            assert!(text.contains("--tmpfs"), "{rule}: {text}");
+            assert!(!text.contains("/etc/fstab"), "{rule}: {text}");
+        }
+        assert!(
+            checks("mounts", &document)
+                .into_iter()
+                .filter(|check| check.rule.starts_with("mounts/separate-"))
+                .all(|check| check.outcome == Outcome::Skip),
+            "separate host mounts are not container findings"
+        );
+    }
+    for (kind, init) in [("root", json!({})), ("host", comm("systemd"))] {
+        let document = document(kind, init);
+        for rule in ["mounts/nosuid", "mounts/nodev", "mounts/noexec"] {
+            assert!(remedy(&document, rule).contains("/etc/fstab"), "{rule}");
+        }
+        assert!(
+            checks("mounts", &document)
+                .into_iter()
+                .any(|check| check.rule == "mounts/separate-var" && check.outcome == Outcome::Fail),
+            "{kind} keeps the separate-mount check"
+        );
+    }
+}
+
+#[test]
+fn the_cpu_remedy_names_the_hypervisor_host_for_a_vm_guest() {
+    let document = facts(&[(
+        "cpu.vulnerabilities",
+        json!({"/sys/devices/system/cpu/vulnerabilities/mds": ["Vulnerable"]}),
+    )]);
+    let check = checks("cpu", &document)
+        .into_iter()
+        .find(|check| check.rule == "cpu/vulnerable")
+        .unwrap();
+    assert!(check.fix.unwrap().text().contains("hypervisor host"));
 }

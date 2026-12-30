@@ -354,6 +354,9 @@ rules:
   ssh/stig-not-installed:
     title: sshd is not installed
     fact: ssh.binary
+    when:
+      meta.subject.kind: {not: {const: container}}
+      os.init: {not: {minProperties: 1, additionalProperties: {not: {contains: {enum: [systemd, init, openrc-init, runit]}}}}}
     expect: {minProperties: 1}
     severity: info
     score: 1.0

@@ -86,7 +86,7 @@ fn judged(grants: Value, check: Option<i32>, installed: bool) -> Vec<(String, St
     } else {
         json!({})
     };
-    let mut document = json!({"sudo": {"binary": binary, "grants": grants}, "collectors": {"sudo-binary": {"status": "ok", "into": "sudo.binary"}, "sudo-grants": {"status": "ok", "into": "sudo.grants"}, "sudoers-check": {"status": if check.is_some() { "ok" } else { "error" }, "into": "sudo.check"}}});
+    let mut document = json!({"meta": {"subject": {"kind": "host"}}, "os": {"init": {"/proc/1/comm": ["systemd"]}}, "sudo": {"binary": binary, "grants": grants}, "collectors": {"sudo-binary": {"status": "ok", "into": "sudo.binary"}, "sudo-grants": {"status": "ok", "into": "sudo.grants"}, "sudoers-check": {"status": if check.is_some() { "ok" } else { "error" }, "into": "sudo.check"}}});
     if let Some(exit) = check {
         document["sudo"]["check"] = json!({"exit-status": exit});
     }

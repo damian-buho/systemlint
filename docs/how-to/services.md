@@ -231,7 +231,8 @@ its lines as the running kernel reports them. The `cpu` ruleset judges them:
 
 `Not affected`, `Unknown` and any `Mitigation`, even one noting `SMT
 vulnerable`, pass. Under `--root` the rule is `Not run`, since `/sys` there
-is not the running kernel’s.
+is not the running kernel’s. The remedy installs microcode on the host that
+owns the CPU, the hypervisor host for a VM guest, and the kernel on this host.
 
 ## Pending reboot
 

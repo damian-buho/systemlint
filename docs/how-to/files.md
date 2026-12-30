@@ -314,7 +314,10 @@ CIS alone asks more, in `'!default'` rules on a live run: `mounts/separate-tmp`,
 when that path is no mount of its own (1.1.2.x.1), and
 `mounts/partition-nodev`, `-nosuid` (`/home`, `/var`, `/var/log`,
 `/var/log/audit`) and `-noexec` (`/var/log`, `/var/log/audit`) judge the options
-of those that are.
+of those that are. The `mounts/separate-*` rules stand aside for a container
+target or a non-init entrypoint. The `mounts/{nosuid,nodev,noexec}` remedies
+name the container runtime’s run options for those targets; an offline `--root`
+keeps the fstab remedies because its PID 1 is unread.
 
 The `disk` ruleset judges `mounts.usage` on a live run, scored on a curve from
 warning at 90 % to error from 98 %. It leaves out read-only filesystems, which

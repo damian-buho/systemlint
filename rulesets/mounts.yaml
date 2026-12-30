@@ -20,6 +20,13 @@ rules:
       - 'Add “nosuid” to the options of {subject} where it is mounted from: its line in “/etc/fstab”, or the “Options=” line of its “.mount” unit.'
       - 'Apply it now, without a reboot:'
       - run: 'mount -o remount,nosuid {subject}'
+    fixes:
+      - when: &container-runtime
+          - {meta.subject.kind: container}
+          - os.init: {minProperties: 1, additionalProperties: {not: {contains: {enum: [systemd, init, openrc-init, runit]}}}}
+        fix:
+          - 'The container’s runtime mounts {subject}: add “nosuid” to it in the run options, such as “tmpfs: [{subject}:nosuid]” in its compose service, or “--tmpfs {subject}:nosuid” for “docker run”.'
+          - Recreate the container.
     docs: https://man7.org/linux/man-pages/man8/mount.8.html
     references:
       - {title: Lynis FILE-6374, url: "https://cisofy.com/lynis/controls/FILE-6374/"}
@@ -38,6 +45,11 @@ rules:
       - 'Add “nodev” to the options of {subject} where it is mounted from: its line in “/etc/fstab”, or the “Options=” line of its “.mount” unit.'
       - 'Apply it now, without a reboot:'
       - run: 'mount -o remount,nodev {subject}'
+    fixes:
+      - when: *container-runtime
+        fix:
+          - 'The container’s runtime mounts {subject}: add “nodev” to it in the run options, such as “tmpfs: [{subject}:nodev]” in its compose service, or “--tmpfs {subject}:nodev” for “docker run”.'
+          - Recreate the container.
     docs: https://man7.org/linux/man-pages/man8/mount.8.html
     references:
       - {title: Lynis FILE-6374, url: "https://cisofy.com/lynis/controls/FILE-6374/"}
@@ -58,7 +70,7 @@ rules:
       - run: 'mount -o remount,noexec {subject}'
     docs: https://man7.org/linux/man-pages/man8/mount.8.html
     fixes:
-      - when: {meta.subject.kind: container}
+      - when: *container-runtime
         fix:
           - 'The container’s runtime mounts {subject}: add “noexec” to it in the run options, such as “tmpfs: [{subject}:noexec]” in its compose service, or “--tmpfs {subject}:noexec” for “docker run”.'
           - Recreate the container.
@@ -145,7 +157,10 @@ rules:
   mounts/separate-tmp:
     title: /tmp is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: &host-mount
+      meta.subject.kind: {not: {const: container}}
+      os.init: {not: {minProperties: 1, additionalProperties: {not: {contains: {enum: [systemd, init, openrc-init, runit]}}}}}
+      mounts: {required: [active]}
     expect: {required: [/tmp]}
     severity: info
     score: 1.0
@@ -159,7 +174,7 @@ rules:
   mounts/separate-dev-shm:
     title: /dev/shm is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: *host-mount
     expect: {required: [/dev/shm]}
     severity: info
     score: 1.0
@@ -173,7 +188,7 @@ rules:
   mounts/separate-home:
     title: /home is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: *host-mount
     expect: {required: [/home]}
     severity: info
     score: 1.0
@@ -187,7 +202,7 @@ rules:
   mounts/separate-var:
     title: /var is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: *host-mount
     expect: {required: [/var]}
     severity: info
     score: 1.0
@@ -201,7 +216,7 @@ rules:
   mounts/separate-var-tmp:
     title: /var/tmp is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: *host-mount
     expect: {required: [/var/tmp]}
     severity: info
     score: 1.0
@@ -215,7 +230,7 @@ rules:
   mounts/separate-var-log:
     title: /var/log is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: *host-mount
     expect: {required: [/var/log]}
     severity: info
     score: 1.0
@@ -229,7 +244,7 @@ rules:
   mounts/separate-var-log-audit:
     title: /var/log/audit is not a separate mount
     fact: mounts.active
-    when: {mounts: {required: [active]}}
+    when: *host-mount
     expect: {required: [/var/log/audit]}
     severity: info
     score: 1.0

@@ -355,7 +355,10 @@ no running container prints a `No running container matches` line.
   entrypoint such as `tini` or `nginx` lets nobody log in, so the files the
   base image ships for logins are not judged. `journald` applies once
   `systemd-journald.service` is on disk, and `cron` once `/usr/sbin/cron` or
-  `/usr/sbin/crond` is.
+  `/usr/sbin/crond` is. The `ssh/stig-not-installed`, `sudo/not-installed`,
+  `session-lock/no-vlock`, `ufw/not-installed` and `timesync/stig-chrony-missing`
+  rules and `mounts/separate-*` also stand aside for a container target or a
+  non-init entrypoint; an offline `--root` keeps them because its PID 1 is unread.
 
 The facts document keeps each container’s full document under
 `targets.<key>`, its `meta.subject` `{kind: container, engine, name, id,
